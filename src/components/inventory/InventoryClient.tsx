@@ -229,20 +229,24 @@ export default function InventoryClient({ switcher }: { switcher?: React.ReactNo
   const scanning = scanReq?.status === 'queued' || scanReq?.status === 'running'
   const doneCount = req?.progress ? Object.values(req.progress).filter(v => v === 'ok' || v === 'failed').length : 0
   // 排隊超過 45 秒公司電腦都沒接手 → 多半是電腦休眠／關機或同步程式沒開；停止等待、告訴使用者（請求留著，電腦醒來會自己跑）
-  const [stale, setStale] = useState(false)
+  // 2026-11-26：公司電腦正在跑「補查接收倉」或排程同步時，會把排隊中的刷新標 step='wait:scan'／'wait:schedule'＝電腦醒著、只是前面有工作，不算沒回應
+  const waitingFor = req?.status === 'queued' && req.step?.startsWith('wait:') ? req.step.slice(5) : null
+  const [late, setLate] = useState(false)
   useEffect(() => {
-    if (req?.status !== 'queued') { setStale(false); return }
+    if (req?.status !== 'queued') { setLate(false); return }
     const left = 45000 - (Date.now() - new Date(req.created_at).getTime())
-    const t = setTimeout(() => setStale(true), Math.max(0, left))
+    const t = setTimeout(() => setLate(true), Math.max(0, left))
     return () => clearTimeout(t)
   }, [req?.status, req?.created_at])
+  const stale = late && !waitingFor
   useEffect(() => {
-    if (!req || req.status === 'done' || req.status === 'failed' || stale) return
+    if (!req || req.status === 'done' || req.status === 'failed') return
+    // 沒回應時也繼續慢慢問（10 秒一次）：電腦一醒來接手，畫面自己接上進度，不用重整
     const t = setInterval(async () => {
       const r = await fetch(`/api/inventory/refresh?id=${req.id}`, { cache: 'no-store' })
       const d = await r.json().catch(() => null)
       if (d?.request) setReq(d.request)
-    }, 1500)
+    }, stale ? 10000 : 1500)
     return () => clearInterval(t)
   }, [req, stale])
   // 每有一批完成就重抓數字（只換數字，捲動位置、側欄、搜尋都不動）
@@ -338,7 +342,9 @@ export default function InventoryClient({ switcher }: { switcher?: React.ReactNo
       <div className="mb-3 flex flex-wrap items-center gap-2.5 rounded-lg border border-[#e8ddd0] bg-white px-3 py-2.5 text-[13px] text-[#6b4f38]">
         <span className={`h-2 w-2 rounded-full ${running ? 'animate-pulse bg-[#c98a2b]' : 'bg-[#3d7a3a]'}`} />
         {running
-          ? <span>{sending && !req ? '已按下，正在通知公司電腦…' : `全部庫存更新中（${doneCount}/7 批），預計約 1 分鐘`}・先顯示 {hm(oldest)} 的數字</span>
+          ? <span>{sending && !req ? '已按下，正在通知公司電腦…'
+              : waitingFor ? `公司電腦正在${waitingFor === 'scan' ? '補查接收倉' : '跑每日自動同步'}，跑完就接著刷新，請稍候（通常 1～7 分鐘）`
+              : `全部庫存更新中（${doneCount}/7 批），預計約 1 分鐘`}・先顯示 {hm(oldest)} 的數字</span>
           : tab === 'in'
             ? <span>資料時間 <b className="text-[#2c1e12]">{destTime ?? '讀取中…'}</b> (待接收){scanning && <span className="ml-1.5 inline-flex items-center gap-1 rounded bg-[#fff1d6] px-1.5 py-0.5 text-xs text-[#8a5a1c]"><RefreshCw className="h-3 w-3 animate-spin" />{scanReq?.status === 'running' ? '同步中' : '排隊中'}</span>}</span>
             : <span>資料時間 <b className="text-[#2c1e12]">{oldest ? `${md(oldest)} ${hm(oldest)}` : '尚無資料'}</b></span>}
