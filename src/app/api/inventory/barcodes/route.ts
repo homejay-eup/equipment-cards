@@ -3,7 +3,8 @@
 // GET /api/inventory/barcodes?q=<部分條碼>   主搜尋：料號品名找不到時改找條碼（最多 30 筆）
 import { NextRequest, NextResponse } from 'next/server'
 import { getServiceClient } from '@/lib/departments'
-import { getInventoryAccess, canSee, forbidden } from '@/lib/inventory'
+import { getInventoryAccess, canSee, forbidden, tableMissing } from '@/lib/inventory'
+import { TRANSIT_OPS, TRANSIT_OPS_MAYBE } from '@/lib/inventoryTransfers'
 
 export const dynamic = 'force-dynamic'
 const COLS = 'barcode, warehouse, region, category, name, product_id, car, crm_updated, op, who, unusable, note'
@@ -40,7 +41,25 @@ export async function GET(req: NextRequest) {
   const offset = Math.max(0, Number(sp.get('offset') ?? 0) || 0)
 
   const kf = keyFilter(key)
+  // 移交中的條碼不列在庫存明細（跟庫存數量的扣除同一個判定；它們在「移交出去」分頁）
+  //   一定移交中的（TRANSIT_OPS）直接用操作排除；出貨平台轉移要接收倉表裡也有才算，那幾顆用條碼排除
+  const quote = (s: string) => `"${s.replace(/["\\]/g, '\\$&')}"`
+  let tq = db.from('inventory_current_items').select('barcode').match(kf).in('op', TRANSIT_OPS_MAYBE)
+  if (wh) tq = tq.eq('warehouse', wh)
+  else if (allowed) tq = tq.in('warehouse', allowed)
+  const { data: tRows, error: tErr } = await tq.limit(5000)
+  if (tErr) return NextResponse.json({ error: tErr.message }, { status: 500 })
+  const maybe = (tRows ?? []).map(r => r.barcode as string | null).filter((b): b is string => !!b)
+  let maybeHit: string[] = []
+  for (let i = 0; i < maybe.length; i += 200) {
+    const { data: d, error: dErr } = await db.from('inventory_transfer_dest').select('barcode').in('barcode', maybe.slice(i, i + 200))
+    if (dErr) { if (tableMissing(dErr.code)) break; return NextResponse.json({ error: dErr.message }, { status: 500 }) }
+    maybeHit = maybeHit.concat((d ?? []).map(x => x.barcode as string))
+  }
+
   let query = db.from('inventory_current_items').select(COLS, { count: 'exact' }).match(kf)
+    .or(`op.is.null,op.not.in.(${TRANSIT_OPS.map(quote).join(',')})`)
+  if (maybeHit.length) query = query.not('barcode', 'in', `(${maybeHit.map(quote).join(',')})`)
   if (wh) query = query.eq('warehouse', wh)
   else if (allowed) query = query.in('warehouse', allowed)
   const { data, count, error } = await query.order('warehouse').order('unusable').order('barcode').range(offset, offset + PAGE - 1)

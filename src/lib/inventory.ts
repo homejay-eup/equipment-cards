@@ -117,6 +117,9 @@ export async function loadProducts(access: InventoryAccess) {
     }
     return m
   })()
+  // 移交中的設備不算庫存（已有「移交出去」分頁，算進來會誤會）：跟彙總同時抓，下面從各倉數量扣掉
+  const transitP = import('@/lib/inventoryTransfers').then(m => m.loadTransitRaw()).then(r => r.rows)
+  transitP.catch(() => {})
   // 庫存彙總分頁：先抓第一頁，滿頁就一次並行抓後面幾頁（每輪 4 頁，不足一頁就停）
   const rows: SummaryRow[] = packed ?? await page(0)
   for (let from = 1000; !packed && rows.length >= from; from += 4000) {
@@ -144,6 +147,16 @@ export async function loadProducts(access: InventoryAccess) {
     const c = p.cells[r.warehouse] ?? [0, 0]
     p.cells[r.warehouse] = [c[0] + Number(r.ok_count), c[1] + Number(r.bad_count)]
   }
+  for (const t of await transitP) {
+    const key = t.product_id ? t.product_id : `name:${t.category || '其他'}|${t.name}`
+    const p = products.get(key)
+    const c = p?.cells[t.warehouse]
+    if (!p || !c) continue
+    const next: [number, number] = t.unusable ? [c[0], Math.max(0, c[1] - 1)] : [Math.max(0, c[0] - 1), c[1]]
+    if (next[0] === 0 && next[1] === 0) delete p.cells[t.warehouse]
+    else p.cells[t.warehouse] = next
+  }
+  timing.transit = Date.now() - T0
   return {
     timing,
     products: Array.from(products.values()),
