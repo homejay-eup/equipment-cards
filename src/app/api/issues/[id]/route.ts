@@ -242,7 +242,8 @@ export async function PATCH(
 
 // ── DELETE /api/issues/[id] ───────────────────────────────────
 // 刪除議題（前端需通過 ConfirmDialog 確認後才呼叫）
-// 權限：僅建立者（created_by = 當前 email）
+// 權限：本人（created_by = 當前 email）或有 create_issues 權限
+// （跟前端 IssueDetailDialog／IssueExpandedContent 的 canDelete 判斷一致）
 export async function DELETE(
   _req: NextRequest,
   { params }: { params: { id: string } },
@@ -252,6 +253,12 @@ export async function DELETE(
   if (!user?.email) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
+
+  const { permissions } = await getUserRoleWithPermissions()
+  if (!permissions.includes('view_tracker')) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  }
+  const canCreateIssues = permissions.includes('create_issues')
 
   try {
     const adminClient = getSupabase()
@@ -268,8 +275,8 @@ export async function DELETE(
 
     const isAuthor = issue.created_by === user.email
 
-    if (!isAuthor) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    if (!isAuthor && !canCreateIssues) {
+      return NextResponse.json({ error: '只有建立者或有「建立任務」權限的人可以刪除' }, { status: 403 })
     }
 
     // 刪除議題前先撈出議題本身「說明」欄位的圖片＋所有更新紀錄的圖片，best effort 清除
