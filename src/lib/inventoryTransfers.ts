@@ -12,13 +12,14 @@ export const IDLE_DAYS = 30
 export interface TransferItem {
   barcode: string; from: string; to: string | null; category: string | null; name: string
   product_id: string | null; at: string | null; op: string | null; who: string | null
+  unusable: boolean
 }
 
 interface Raw {
   barcode: string | null; warehouse: string; region: string | null; category: string | null; name: string
-  product_id: string | null; crm_updated: string | null; op: string | null; who: string | null
+  product_id: string | null; crm_updated: string | null; op: string | null; who: string | null; unusable: boolean | null
 }
-const COLS = 'barcode, warehouse, region, category, name, product_id, crm_updated, op, who'
+const COLS = 'barcode, warehouse, region, category, name, product_id, crm_updated, op, who, unusable'
 
 async function pageAll<T>(fetchPage: (from: number) => PromiseLike<{ data: T[] | null; error: { message: string; code?: string } | null }>): Promise<T[]> {
   // 每輪同時抓 4 頁（呼叫端的排序是穩定的，頁與頁接得起來），不足一頁就停：比一頁一頁等快很多
@@ -33,7 +34,7 @@ async function pageAll<T>(fetchPage: (from: number) => PromiseLike<{ data: T[] |
 
 const toItem = (r: Raw, to: string | null): TransferItem => ({
   barcode: r.barcode ?? '', from: r.warehouse, to, category: r.category, name: r.name,
-  product_id: r.product_id, at: r.crm_updated, op: r.op, who: r.who,
+  product_id: r.product_id, at: r.crm_updated, op: r.op, who: r.who, unusable: !!r.unusable,
 })
 
 /** 移交中的設備（含接收倉；接收倉可能是 null＝資料庫前一日備份裡還沒有這顆）。只回傳角色看得到的（送出倉或接收倉任一在範圍內） */
@@ -51,13 +52,13 @@ export async function loadTransit(access: InventoryAccess) {
   return { items, destAsOf, destAt }
 }
 
-export interface TransitRaw extends Raw { unusable: boolean }
+export interface TransitRaw extends Raw { unusable: boolean }   // 庫存頁扣除時要分可使用／不可使用
 
 /** 移交中的條碼（不分權限）：「移交出去」分頁與庫存頁扣除共用同一個判定，兩邊數字才對得上 */
 export async function loadTransitRaw() {
   const db = getServiceClient()
   const ops = [...TRANSIT_OPS, ...TRANSIT_OPS_MAYBE]
-  const rawP = pageAll<TransitRaw>(from => db.from('inventory_current_items').select(`${COLS}, unusable`).in('op', ops).order('barcode').range(from, from + 999))
+  const rawP = pageAll<TransitRaw>(from => db.from('inventory_current_items').select(COLS).in('op', ops).order('barcode').range(from, from + 999))
   // 接收倉表還沒建／還沒載入時照樣能用（接收倉顯示「未知」）
   // 接收倉表約上萬筆：先問總數，再所有頁一起抓（一頁一輪會讓庫存頁慢 1 秒多）
   type Dest = { barcode: string; dest_warehouse: string; source_date: string; loaded_at: string | null }

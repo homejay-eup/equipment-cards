@@ -4,7 +4,7 @@
 //   樞紐表：品項 × 倉庫；列表：一個倉庫（技師）一列，展開看他持有哪些品項。
 // 搜尋、倉庫範圍（編輯倉庫）、樞紐表／列表、分組由上層共用。
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeftRight, ChevronDown, ChevronRight, ChevronsDownUp, Copy, Download, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, ChevronRight, ChevronsDownUp, Clock, Copy, Download, X } from 'lucide-react'
 import type { InvProduct, InvWarehouse, TransferItem } from './types'
 import { TYPE_ORDER } from './types'
 
@@ -100,7 +100,7 @@ export default function TransferTab({ kind, items, loading, error, products, war
   const over = (list: TransferItem[]) => list.filter(i => daysOf(i.at) > thr).length
   const cnt = (r: Row, c: string) => r.cells.get(c)?.length ?? 0
   const totalOf = (list: Row[], c?: string) => list.reduce((a, r) => a + (c ? cnt(r, c) : r.all.length), 0)
-  const overOf = (list: Row[], c?: string) => list.reduce((a, r) => a + over(c ? r.cells.get(c) ?? [] : r.all), 0)
+  const bad = (list: TransferItem[]) => list.filter(i => i.unusable).length
   const itemsOfCol = (c: string) => rows.flatMap(r => r.cells.get(c) ?? [])
 
   const groups = useMemo(() => {
@@ -147,7 +147,23 @@ export default function TransferTab({ kind, items, loading, error, products, war
   const anyExpanded = Object.values(open).some(Boolean) || Object.values(ex).some(Boolean)
   const collapseAll = () => { setOpen({}); setEx({}); setFocusCode(null) }
 
-  const badge = (n: number) => (n ? <span title={kind === 'idle' ? `超過 ${thr} 天` : `等超過 ${thr} 天`} className="ml-1 rounded bg-[#f8e4dc] px-1 text-[10px] text-[#b5451b]">{n}</span> : null)
+  // 數量顯示比照庫存頁：大數字＝可使用、紅框＝不可使用（另外的件數，不是其中幾件）；等太久改用時鐘標示，不跟紅框混
+  const overLabel = kind === 'idle' ? `持有超過 ${thr} 天` : `等超過 ${thr} 天`
+  const showOver = kind === 'idle' || !overdueOnly   // 已開「只看等超過 7 天」＝每件都超過，不必再標
+  const badTag = <span title="不可使用" className="ml-1 rounded bg-[#f8e4dc] px-1 text-[10px] font-normal text-[#b5451b]">不可用</span>
+  const qty = (list: TransferItem[], onClick?: () => void) => {
+    if (!list.length) return null
+    const b = bad(list), ok = list.length - b, o = showOver ? over(list) : 0
+    return (
+      <>
+        {onClick
+          ? <button onClick={onClick} title="點開看條碼明細" className="text-[13px] text-[#2c1e12] hover:text-[#7a5230] hover:underline">{ok}</button>
+          : <span className="tabular-nums">{ok}</span>}
+        {b ? <span title="不可使用" className="ml-1 rounded bg-[#f8e4dc] px-1 text-[10px] font-normal text-[#b5451b]">{b}</span> : null}
+        {o ? <span title={`其中 ${o} 件${overLabel}`} className="ml-1 inline-flex items-center gap-0.5 align-[1px] text-[10px] font-normal text-[#b7791f]"><Clock className="h-2.5 w-2.5" />{o}</span> : null}
+      </>
+    )
+  }
   const th = 'whitespace-nowrap px-2.5 py-2 text-[12px] font-medium text-[#6b4f38]'
   const colHead = (c: string) => (c === UNKNOWN ? <span title={UNKNOWN_HINT} className="cursor-help underline decoration-dotted">{c}</span> : c)
 
@@ -156,14 +172,14 @@ export default function TransferTab({ kind, items, loading, error, products, war
     const XLSX = await import('xlsx')
     const all = rows.flatMap(r => r.all)
     const head = kind === 'idle'
-      ? ['品類', '品名', '條碼', '持有技師', '最後異動', '最後動作', '放了(天)']
-      : ['品類', '品名', '條碼', '送出倉', '接收倉', '移交人', '移交日期', '等待天數']
+      ? ['品類', '品名', '條碼', '狀態', '持有技師', '最後異動', '最後動作', '放了(天)']
+      : ['品類', '品名', '條碼', '狀態', '送出倉', '接收倉', '移交人', '移交日期', '等待天數']
     const detailRows = rows.flatMap(r => r.all.map(i => kind === 'idle'
-      ? [r.type, r.name, i.barcode, i.from, day(i.at), opLabel(i.op), daysOf(i.at)]
-      : [r.type, r.name, i.barcode, i.from, i.to ?? UNKNOWN, i.who ?? '', day(i.at), daysOf(i.at)]))
-    const sumHead = ['品類', '品名', ...cols, '總計', `其中超過${thr}天`]
-    const sumRows = rows.map(r => [r.type, r.name, ...cols.map(c => cnt(r, c) || ''), r.all.length, over(r.all)])
-    sumRows.push(['', '總計', ...cols.map(c => totalOf(rows, c) || ''), all.length, over(all)])
+      ? [r.type, r.name, i.barcode, i.unusable ? '不可使用' : '可使用', i.from, day(i.at), opLabel(i.op), daysOf(i.at)]
+      : [r.type, r.name, i.barcode, i.unusable ? '不可使用' : '可使用', i.from, i.to ?? UNKNOWN, i.who ?? '', day(i.at), daysOf(i.at)]))
+    const sumHead = ['品類', '品名', ...cols, '總計', '其中不可使用', `其中超過${thr}天`]
+    const sumRows = rows.map(r => [r.type, r.name, ...cols.map(c => cnt(r, c) || ''), r.all.length, bad(r.all), over(r.all)])
+    sumRows.push(['', '總計', ...cols.map(c => totalOf(rows, c) || ''), all.length, bad(all), over(all)])
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...detailRows]), '明細')
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([sumHead, ...sumRows]), '總覽')
@@ -197,6 +213,10 @@ export default function TransferTab({ kind, items, loading, error, products, war
       {kind !== 'idle'
         ? <Switch checked={overdueOnly} onChange={setOverdueOnly}>只看等超過 {thr} 天</Switch>
         : <Switch checked={withSim} onChange={setWithSim}>含 Sim 卡</Switch>}
+      <span className="flex items-center gap-1 text-[12px] text-[#8a7058]">
+        數字＝可使用<span className="rounded bg-[#f8e4dc] px-1 text-[10px] text-[#b5451b]">1</span>＝不可使用
+        {showOver && <><Clock className="ml-1 h-3 w-3 text-[#b7791f]" />＝其中{overLabel}</>}
+      </span>
       {note && <span className="rounded-md bg-[#fdf3e3] px-2 py-1 text-[13px] font-semibold text-[#8a5a1c]">{note}</span>}
       <div className="ml-auto flex items-center gap-2">
         {view === 'list' && anyExpanded && (
@@ -235,7 +255,7 @@ export default function TransferTab({ kind, items, loading, error, products, war
               const d = daysOf(i.at)
               return (
                 <tr key={i.barcode} onClick={() => openHit({ r, i })} aria-selected={n === pickIdx} className={`cursor-pointer border-t border-[#f0e8de] hover:bg-[#f6efe4] ${n === pickIdx ? 'bg-[#f6efe4]' : ''}`}>
-                  <td className="py-1 pr-2 font-mono">{i.barcode}</td><td className="py-1 pr-2">{r.name}</td>
+                  <td className="py-1 pr-2 font-mono">{i.barcode}{i.unusable && badTag}</td><td className="py-1 pr-2">{r.name}</td>
                   <td className="py-1 pr-2">{kind === 'idle' ? i.from : `${i.from} → ${i.to ?? UNKNOWN}`}</td>
                   <td className="py-1 pr-2 tabular-nums">{day(i.at)}</td>
                   <td className={`py-1 text-right tabular-nums ${d > thr ? 'font-semibold text-[#b5451b]' : ''}`}>{d} 天</td>
@@ -274,11 +294,11 @@ export default function TransferTab({ kind, items, loading, error, products, war
                       const n = cnt(r, c)
                       return (
                         <td key={r.key} className="whitespace-nowrap px-2.5 py-1.5 text-right tabular-nums">
-                          {n ? <><button onClick={() => openDetail(r, c)} className="text-[13px] text-[#2c1e12] hover:text-[#7a5230] hover:underline">{n}</button>{badge(over(r.cells.get(c)!))}</> : null}
+                          {n ? qty(r.cells.get(c)!, () => openDetail(r, c)) : null}
                         </td>
                       )
                     })}
-                    <td className="whitespace-nowrap bg-[#faf6f0] px-2.5 py-1.5 text-right font-semibold tabular-nums">{list.length}{badge(over(list))}</td>
+                    <td className="whitespace-nowrap bg-[#faf6f0] px-2.5 py-1.5 text-right font-semibold tabular-nums">{qty(list)}</td>
                   </tr>
                 )
               })}
@@ -286,8 +306,8 @@ export default function TransferTab({ kind, items, loading, error, products, war
             <tfoot className="sticky bottom-0 z-[2]">
               <tr className="bg-[#f6efe4] font-semibold">
                 <td className="sticky left-0 bg-[#f6efe4] px-2.5 py-2 text-[13px]">總計</td>
-                {rows.map(r => <td key={r.key} className="px-2.5 py-2 text-right tabular-nums text-[13px]">{r.all.length}{badge(over(r.all))}</td>)}
-                <td className="bg-[#efe5d6] px-2.5 py-2 text-right tabular-nums text-[13px]">{totalOf(rows)}{badge(overOf(rows))}</td>
+                {rows.map(r => <td key={r.key} className="px-2.5 py-2 text-right tabular-nums text-[13px]">{qty(r.all)}</td>)}
+                <td className="bg-[#efe5d6] px-2.5 py-2 text-right tabular-nums text-[13px]">{qty(rows.flatMap(r => r.all))}</td>
               </tr>
             </tfoot>
           </table>
@@ -314,8 +334,8 @@ export default function TransferTab({ kind, items, loading, error, products, war
                     <td colSpan={2} className="sticky left-0 z-[1] bg-[#f6efe4] px-2.5 py-1.5 text-[13px]">
                       <span className="mr-1 inline-block w-4 rounded border border-[#c9b8a4] text-center text-[11px] leading-4">{collapsed[g.t] ? '+' : '−'}</span>{g.t}（{g.rows.length} 項）
                     </td>
-                    {cols.map(c => <td key={c} className="px-2.5 py-1.5 text-right tabular-nums text-[13px]">{totalOf(g.rows, c) || ''}</td>)}
-                    <td className="bg-[#efe5d6] px-2.5 py-1.5 text-right tabular-nums text-[13px]">{totalOf(g.rows)}{badge(overOf(g.rows))}</td>
+                    {cols.map(c => <td key={c} className="px-2.5 py-1.5 text-right tabular-nums text-[13px]">{qty(g.rows.flatMap(r => r.cells.get(c) ?? []))}</td>)}
+                    <td className="bg-[#efe5d6] px-2.5 py-1.5 text-right tabular-nums text-[13px]">{qty(g.rows.flatMap(r => r.all))}</td>
                   </tr>
                 ) : null,
                 ...(g.t && collapsed[g.t] ? [] : g.rows.map(r => (
@@ -328,11 +348,11 @@ export default function TransferTab({ kind, items, loading, error, products, war
                       const n = cnt(r, c)
                       return (
                         <td key={c} className="whitespace-nowrap px-2.5 py-1.5 text-right tabular-nums">
-                          {n ? <><button onClick={() => openDetail(r, c)} className="text-[13px] text-[#2c1e12] hover:text-[#7a5230] hover:underline">{n}</button>{badge(over(r.cells.get(c)!))}</> : null}
+                          {n ? qty(r.cells.get(c)!, () => openDetail(r, c)) : null}
                         </td>
                       )
                     })}
-                    <td className="whitespace-nowrap bg-[#faf6f0] px-2.5 py-1.5 text-right font-semibold tabular-nums">{r.all.length}{badge(over(r.all))}</td>
+                    <td className="whitespace-nowrap bg-[#faf6f0] px-2.5 py-1.5 text-right font-semibold tabular-nums">{qty(r.all)}</td>
                   </tr>
                 ))),
               ])}
@@ -340,8 +360,8 @@ export default function TransferTab({ kind, items, loading, error, products, war
             <tfoot className="sticky bottom-0 z-[2]">
               <tr className="bg-[#f6efe4] font-semibold">
                 <td colSpan={2} className="sticky left-0 bg-[#f6efe4] px-2.5 py-2 text-[13px]">總計</td>
-                {cols.map(c => <td key={c} className="px-2.5 py-2 text-right tabular-nums text-[13px]">{totalOf(rows, c) || ''}</td>)}
-                <td className="bg-[#efe5d6] px-2.5 py-2 text-right tabular-nums text-[13px]">{totalOf(rows)}{badge(overOf(rows))}</td>
+                {cols.map(c => <td key={c} className="px-2.5 py-2 text-right tabular-nums text-[13px]">{qty(itemsOfCol(c))}</td>)}
+                <td className="bg-[#efe5d6] px-2.5 py-2 text-right tabular-nums text-[13px]">{qty(rows.flatMap(r => r.all))}</td>
               </tr>
             </tfoot>
           </table>
@@ -352,8 +372,6 @@ export default function TransferTab({ kind, items, loading, error, products, war
           {listGroups.map(({ region, cs }) => {
             const rKey = `region:${region}`
             const folded = !!region && !!collapsed[rKey]
-            const rTotal = cs.reduce((a, x) => a + x.list.length, 0)
-            const rOver = cs.reduce((a, x) => a + over(x.list), 0)
             return (
               <div key={region || UNKNOWN}>
                 {region && (
@@ -361,7 +379,7 @@ export default function TransferTab({ kind, items, loading, error, products, war
                     {folded ? <ChevronRight className="h-3.5 w-3.5 text-[#7a5230]" /> : <ChevronDown className="h-3.5 w-3.5 text-[#7a5230]" />}
                     <b className="text-[13px] font-medium text-[#5c3d22]">{region}</b>
                     <span className="text-xs text-[#8a7058]">{cs.length} 位</span>
-                    <span className="ml-auto text-xs text-[#6b4f38]">合計 <b className="text-[15px] font-medium tabular-nums text-[#2c1e12]">{rTotal}</b>{badge(rOver)}</span>
+                    <span className="ml-auto text-xs text-[#6b4f38]">合計 <span className="text-[15px] font-medium tabular-nums text-[#2c1e12]">{qty(cs.flatMap(x => x.list))}</span></span>
                   </div>
                 )}
                 {!folded && (
@@ -379,7 +397,7 @@ export default function TransferTab({ kind, items, loading, error, products, war
                       <div className="text-sm text-[#2c1e12]">{colHead(c)}</div>
                       <div className="text-xs text-[#8a7058]">{types.map(t => `${t} ${typeCount(t)}`).join('・')}</div>
                     </div>
-                    <div className="text-right"><b className="text-lg tabular-nums">{list.length}</b>{badge(over(list))}</div>
+                    <div className="text-right text-lg font-bold tabular-nums">{qty(list)}</div>
                     {c !== UNKNOWN && (kind === 'idle'
                       ? <button onClick={e => { e.stopPropagation(); copyText(returnList(c, list), `已複製 ${c} 的寄回清單`) }} className="inline-flex items-center gap-1 rounded-md border border-[rgba(122,82,48,.35)] px-2 py-1 text-xs text-[#7a5230] hover:bg-[#faf6f0]"><Copy className="h-3.5 w-3.5" />複製寄回清單</button>
                       : <button onClick={e => { e.stopPropagation(); copyBarcodes(list) }} className="inline-flex items-center gap-1 rounded-md border border-[rgba(122,82,48,.35)] px-2 py-1 text-xs text-[#7a5230] hover:bg-[#faf6f0]"><Copy className="h-3.5 w-3.5" />複製條碼</button>)}
@@ -397,7 +415,7 @@ export default function TransferTab({ kind, items, loading, error, products, war
                                 <div className="flex cursor-pointer items-center gap-1.5 py-1 hover:bg-[#fdf8f2]" onClick={() => setEx(s => ({ ...s, [k]: !s[k] }))}>
                                   {ex[k] ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#a08060]" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#a08060]" />}
                                   <span className="min-w-0 flex-1"><span className="mr-2 font-mono text-[11px] text-[#a08060]">{r.pid ?? '—'}</span>{r.name}</span>
-                                  <span><span className="tabular-nums">{cnt(r, c)}</span>{badge(over(r.cells.get(c)!))}</span>
+                                  <span>{qty(r.cells.get(c)!)}</span>
                                 </div>
                                 {ex[k] && (
                                   <div className="mb-1.5 ml-5 rounded-md bg-[#fdfaf5] px-2 py-1">
@@ -416,7 +434,7 @@ export default function TransferTab({ kind, items, loading, error, products, war
                                         const d = daysOf(i.at)
                                         return (
                                           <tr key={i.barcode} data-bc={i.barcode} className={`border-t border-[#f0e8de] ${focusCode === i.barcode ? 'barcode-hit barcode-row-flash' : ''}`}>
-                                            <td className="py-0.5 pl-1 pr-2 font-mono">{i.barcode}</td>
+                                            <td className="py-0.5 pl-1 pr-2 font-mono">{i.barcode}{i.unusable && badTag}</td>
                                             <td className="py-0.5 pr-2">{kind === 'out' ? i.to ?? UNKNOWN : kind === 'in' ? i.from : opLabel(i.op)}</td>
                                             {kind !== 'idle' && <td className="py-0.5 pr-2">{i.who}</td>}
                                             <td className="py-0.5 pr-2 tabular-nums">{day(i.at)}</td>
@@ -453,7 +471,7 @@ export default function TransferTab({ kind, items, loading, error, products, war
               <div className="min-w-0 flex-1">
                 <div className="font-mono text-[11px] text-[#a08060]">{detail.row.pid ?? '未對應料卡'}</div>
                 <div className="text-[15px] font-semibold text-[#2c1e12]">{detail.row.name}</div>
-                <div className="text-xs text-[#6b4f38]">{detail.col ? `${kind === 'in' ? '接收倉' : kind === 'out' ? '送出倉' : '技師'}：${detail.col}・` : '全部倉・'}{detailItems.length} 件・{over(detailItems)} 件{kind === 'idle' ? `超過 ${thr} 天` : `等超過 ${thr} 天`}</div>
+                <div className="text-xs text-[#6b4f38]">{detail.col ? `${kind === 'in' ? '接收倉' : kind === 'out' ? '送出倉' : '技師'}：${detail.col}・` : '全部倉・'}{detailItems.length} 件{bad(detailItems) ? <>（<span className="text-[#b5451b]">{bad(detailItems)} 件不可使用</span>）</> : null}・{over(detailItems)} 件{overLabel}</div>
               </div>
               <button onClick={() => copyBarcodes(detailItems)} className="inline-flex items-center gap-1 rounded-md border border-[rgba(122,82,48,.35)] px-2 py-1 text-xs text-[#7a5230] hover:bg-[#faf6f0]"><Copy className="h-3.5 w-3.5" />複製條碼</button>
               <button onClick={() => setDetail(null)} className="rounded p-1 text-[#a08060] hover:bg-[#f0e8de]"><X className="h-4 w-4" /></button>
@@ -472,7 +490,7 @@ export default function TransferTab({ kind, items, loading, error, products, war
                   const d = daysOf(i.at)
                   return (
                     <tr key={i.barcode} className={`border-t border-[#f0e8de] ${detail.focus === i.barcode ? 'barcode-hit barcode-row-flash' : ''}`}>
-                      <td className="py-1 pl-2 pr-2 font-mono">{i.barcode}</td>
+                      <td className="py-1 pl-2 pr-2 font-mono">{i.barcode}{i.unusable && badTag}</td>
                       {!detail.col && <td className="py-1 pr-2">{kind === 'in' ? i.to ?? UNKNOWN : i.from}</td>}
                       <td className="py-1 pr-2">{kind === 'out' ? i.to ?? UNKNOWN : kind === 'in' ? i.from : opLabel(i.op)}</td>
                       {kind !== 'idle' && <td className="py-1 pr-2">{i.who}</td>}

@@ -23,6 +23,8 @@ const md = (iso: string) => { const d = new Date(iso); return `${d.getMonth() + 
 
 export default function InventoryClient({ switcher }: { switcher?: React.ReactNode }) {
   const [data, setData] = useState<Data | null>(null)
+  const hasData = useRef(false)
+  hasData.current = !!data
   const [err, setErr] = useState('')
   const [prefs, setPrefs] = useState<InvPrefs | null>(null)
   const [q, setQ] = useState('')
@@ -81,7 +83,12 @@ export default function InventoryClient({ switcher }: { switcher?: React.ReactNo
       applyData(d, keepPrefs)
       setErr('')
       return d.products as InvProduct[]
-    } catch (e) { setErr((e as Error).message); return null }
+    } catch (e) {
+      // 畫面上已經有資料（重抓失敗，例如資料庫忙到逾時）：保留上一次的數字、跳提示，不要整頁換成錯誤訊息
+      if (hasData.current) { setToast('暫時讀不到最新數字，先顯示上一次的資料'); setTimeout(() => setToast(''), 4000) }
+      else setErr((e as Error).message)
+      return null
+    }
   }, [applyData])
   // 進網站就先在背景載入（PhotoWall 會提早掛載），切到庫存分頁時資料已經在了
   // 先秀上次看過的資料（秒開），同時背景抓最新的，抓到再悄悄換掉
@@ -249,12 +256,8 @@ export default function InventoryClient({ switcher }: { switcher?: React.ReactNo
     }, stale ? 10000 : 1500)
     return () => clearInterval(t)
   }, [req, stale])
-  // 每有一批完成就重抓數字（只換數字，捲動位置、側欄、搜尋都不動）
-  const lastDone = useRef(0)
-  useEffect(() => {
-    if (!req) { lastDone.current = 0; return }
-    if (doneCount > lastDone.current) { lastDone.current = doneCount; load(true) }
-  }, [doneCount, req, load])
+  // 刷新進行中不逐批重抓：這時預先算好的彙總還沒更新，會改讀即時彙總，資料庫正忙著寫入，容易逾時（2026-12-14 同事按刷新跳 statement timeout）。
+  // 整輪完成時彙總已更新，下面那段會重抓一次。
   // 這一輪結束：重抓一次，和按下前比對，有變動的閃一下並標 +/−
   useEffect(() => {
     if (!req || (req.status !== 'done' && req.status !== 'failed') || !before.current) return
@@ -264,6 +267,7 @@ export default function InventoryClient({ switcher }: { switcher?: React.ReactNo
     if (req.status === 'done' && data?.can.refresh) startScan()   // 刷新完自動接著補查接收倉（背景進行，四個分頁照常可用；待接收頁會顯示「補查中」）
     const wh = prefs?.wh ?? []
     load(true).then(products => {
+      if (!products) { setTimeout(() => setReq(null), 2500); return }   // 重抓失敗：load 已提示「先顯示上一次的資料」，不要誤報「0 項有變動」
       const d: Record<string, number> = {}
       for (const p of products ?? []) {
         const v = wh.reduce((s, w) => s + cell(p, w)[0], 0), b = prev.get(p.key) ?? 0

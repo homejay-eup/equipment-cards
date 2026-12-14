@@ -16,6 +16,7 @@ export interface InvCan { barcodes: boolean; refresh: boolean; stocktake: boolea
 export interface TransferItem {
   barcode: string; from: string; to: string | null; category: string | null; name: string
   product_id: string | null; at: string | null; op: string | null; who: string | null
+  unusable: boolean           // 不可使用（比照庫存頁分開算）
 }
 
 export interface InvItem {
