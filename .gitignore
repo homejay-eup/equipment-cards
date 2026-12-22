@@ -59,3 +59,11 @@ next-env.d.ts
 # Google Drive Service Account 金鑰（敏感，勿 commit）
 /_開發檔案/service-account.json
 .env*
+
+# === ai-os ===
+.claude/settings.local.json
+_管理/全分支diff.txt
+_管理/.verify-marker
+__pycache__/
+test-results/
+playwright-report/
