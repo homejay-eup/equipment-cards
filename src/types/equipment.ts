@@ -51,6 +51,7 @@ export interface AppSettings {
   issueTypes: string[]      // 追蹤板議題類型
   issueTags: string[]       // 追蹤板議題標籤
   quoteCategories: string[] // 報價查詢分類清單
+  vendorTags: string[]      // 首頁廠商快速篩選標籤
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -60,6 +61,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   issueTypes: ['設備異常', '維修需求', '庫存問題', '其他'],
   issueTags: [],
   quoteCategories: ['影像配件', '溫控配件', '純定位配件', '數位大餅配件', '環保車機配件', '整新費用', '其他配件'],
+  vendorTags: ['長輝', '冠祺鴻'],
 }
 
 export interface QuoteItem {

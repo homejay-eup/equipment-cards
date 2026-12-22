@@ -20,6 +20,7 @@ export async function getSettings(): Promise<AppSettings> {
       if (row.key === 'statuses'        && Array.isArray(row.value)) settings.statuses        = row.value
       if (row.key === 'documentTypes'   && Array.isArray(row.value)) settings.documentTypes   = row.value
       if (row.key === 'quoteCategories' && Array.isArray(row.value)) settings.quoteCategories = row.value
+      if (row.key === 'vendorTags'      && Array.isArray(row.value)) settings.vendorTags      = row.value
     }
     return settings
   } catch {

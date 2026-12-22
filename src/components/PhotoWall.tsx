@@ -15,6 +15,7 @@ import CardFormDialog from '@/components/CardFormDialog'
 import UserMenu from '@/components/UserMenu'
 import BatchImportDialog from '@/components/BatchImportDialog'
 import ConfirmDialog from '@/components/ConfirmDialog'
+import HomeTagsManagerDialog from '@/components/HomeTagsManagerDialog'
 import GroupsPanel from '@/components/GroupsPanel'
 import SubfilterTagBar from '@/components/SubfilterTagBar'
 import QuotesClient from '@/components/QuotesClient'
@@ -107,6 +108,7 @@ export default function PhotoWall({ initialCards, isAdmin, settings, userEmail, 
   const canEditCard      = permissions.includes('create_delete_cards') || permissions.some(p => p.startsWith('edit_card_'))
   const canUseBookmarks  = permissions.includes('use_bookmarks')
   const canPrint         = permissions.includes('print_cards')
+  const canManageTags    = permissions.includes('manage_roles') || permissions.includes('edit_card_category')
 
   const [localSubfilterConfig, setLocalSubfilterConfig] = useState<Record<string, string[]>>(subfilterConfig ?? {})
 
@@ -126,7 +128,8 @@ export default function PhotoWall({ initialCards, isAdmin, settings, userEmail, 
   const [sortDir,  setSortDir]  = useState<'asc' | 'desc'>(() => (searchParams.get('dir') ?? 'asc') as 'asc' | 'desc')
   const [isNewFilter, setIsNewFilter] = useState(() => searchParams.get('new') === '1')
   const [noPhotoFilter, setNoPhotoFilter] = useState(false)
-  const [changhuiFilter, setChanghuiFilter] = useState(false)
+  const [selectedVendors, setSelectedVendors] = useState<Set<string>>(new Set())
+  const [tagsManagerOpen, setTagsManagerOpen] = useState(false)
   const [selected, setSelected] = useState<EquipmentCard | null>(null)
 
   const [formMode,    setFormMode]    = useState<'create' | 'edit'>('create')
@@ -433,7 +436,7 @@ export default function PhotoWall({ initialCards, isAdmin, settings, userEmail, 
     if (selectedStatuses.size > 0) result = result.filter(c => selectedStatuses.has(c.status ?? ''))
     if (isNewFilter)               result = result.filter(c => c.is_new)
     if (noPhotoFilter)             result = result.filter(c => !c.main_photo)
-    if (changhuiFilter)            result = result.filter(c => c.vendor === '長輝')
+    if (selectedVendors.size > 0)  result = result.filter(c => selectedVendors.has(c.vendor ?? ''))
     if (selectedSubTags.length > 0) {
       // 次級篩選是精確的預設標籤（例如「MDVR-4G-2鏡」），一律用精確包含比對，
       // 不能走 Fuse 模糊搜尋——否則「MDVR-4G-2鏡」跟「MDVR-4G-8鏡」這種只差一個字元
@@ -468,10 +471,10 @@ export default function PhotoWall({ initialCards, isAdmin, settings, userEmail, 
       })
     }
     return { filtered: result, usedFuzzyFallback: searchBase.fuzzy }
-  }, [searchBase, query, selectedCats, selectedStatuses, sortBy, sortDir, isNewFilter, noPhotoFilter, changhuiFilter, selectedSubTags])
+  }, [searchBase, query, selectedCats, selectedStatuses, sortBy, sortDir, isNewFilter, noPhotoFilter, selectedVendors, selectedSubTags])
 
-  const hasActiveFilters = !!(query || selectedCats.size > 0 || selectedStatuses.size > 0 || isNewFilter || noPhotoFilter || changhuiFilter || selectedSubTags.length > 0)
-  const activeFilterCount = selectedCats.size + selectedStatuses.size + selectedSubTags.length + (isNewFilter ? 1 : 0) + (noPhotoFilter ? 1 : 0) + (changhuiFilter ? 1 : 0)
+  const hasActiveFilters = !!(query || selectedCats.size > 0 || selectedStatuses.size > 0 || isNewFilter || noPhotoFilter || selectedVendors.size > 0 || selectedSubTags.length > 0)
+  const activeFilterCount = selectedCats.size + selectedStatuses.size + selectedSubTags.length + (isNewFilter ? 1 : 0) + (noPhotoFilter ? 1 : 0) + selectedVendors.size
 
   // Step 55-S02：有搜尋字＋有其他篩選＋結果 0 筆時，算出「只套搜尋字」的筆數與分類分布
   const broaderMatch = useMemo(() => {
@@ -493,7 +496,7 @@ export default function PhotoWall({ initialCards, isAdmin, settings, userEmail, 
     setSelectedStatuses(new Set())
     setIsNewFilter(false)
     setNoPhotoFilter(false)
-    setChanghuiFilter(false)
+    setSelectedVendors(new Set())
     setSelectedSubTags([])
   }
 
@@ -510,14 +513,15 @@ export default function PhotoWall({ initialCards, isAdmin, settings, userEmail, 
     try { localStorage.setItem('photowall_display', v) } catch { /* ignore */ }
   }
 
-  // Step 55-03：篩選時卡片滑動補位。只有分類／次級篩選／狀態／NEW／無主圖／長輝／排序改變才播放，打字不播放
+  // Step 55-03：篩選時卡片滑動補位。只有分類／次級篩選／狀態／NEW／無主圖／廠商標籤／排序改變才播放，打字不播放
   const gridRef = useRef<HTMLDivElement>(null)
   const flipKeys = useMemo(() => filtered.map(c => c.equipment_id), [filtered])
   const flipTrigger = [
     Array.from(selectedCats).sort().join(','),
     selectedSubTags.join(','),
     Array.from(selectedStatuses).sort().join(','),
-    isNewFilter, noPhotoFilter, changhuiFilter, sortBy, sortDir,
+    Array.from(selectedVendors).sort().join(','),
+    isNewFilter, noPhotoFilter, sortBy, sortDir,
   ].join('|')
   useFlipAnimation(gridRef, flipKeys, { trigger: flipTrigger, layoutKey: `${display}|${activeTab === 'all' ? 1 : 0}` })
 
@@ -627,6 +631,15 @@ export default function PhotoWall({ initialCards, isAdmin, settings, userEmail, 
       { duration: 300, easing: 'cubic-bezier(.2,.8,.2,1)' },
     )
   }, [selectMode])
+
+  function toggleVendor(vendor: string) {
+    setSelectedVendors(prev => {
+      const next = new Set(prev)
+      if (next.has(vendor)) next.delete(vendor)
+      else next.add(vendor)
+      return next
+    })
+  }
 
   function toggleCat(cat: string) {
     if (cat === '全部') { setSelectedCats(new Set()); setSelectedSubTags([]); return }
@@ -769,7 +782,7 @@ export default function PhotoWall({ initialCards, isAdmin, settings, userEmail, 
     }, 800)
   }, [])
 
-  const clearFilters = () => { setQuery(''); setSelectedCats(new Set()); setSelectedStatuses(new Set()); setSortBy('id'); setSortDir('asc'); setIsNewFilter(false); setNoPhotoFilter(false); setChanghuiFilter(false); setSelectedSubTags([]) }
+  const clearFilters = () => { setQuery(''); setSelectedCats(new Set()); setSelectedStatuses(new Set()); setSortBy('id'); setSortDir('asc'); setIsNewFilter(false); setNoPhotoFilter(false); setSelectedVendors(new Set()); setSelectedSubTags([]) }
 
   function openCreate() { setEditingCard(undefined); setFormMode('create'); setFormOpen(true) }
   function openEdit(card: EquipmentCard) { setEditingCard(card); setFormMode('edit'); setFormOpen(true) }
@@ -1198,12 +1211,12 @@ const mainPhotosCount = initialCards.filter(c => c.main_photo).length
                   無主圖<X className="h-3 w-3" />
                 </button>
               )}
-              {changhuiFilter && (
-                <button onClick={() => setChanghuiFilter(false)}
+              {Array.from(selectedVendors).map(vendor => (
+                <button key={vendor} onClick={() => toggleVendor(vendor)}
                   className="flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-[rgba(122,82,48,.1)] text-[#7a5230] border border-[#c8b89a]">
-                  長輝<X className="h-3 w-3" />
+                  {vendor}<X className="h-3 w-3" />
                 </button>
-              )}
+              ))}
               <button onClick={clearFilters}
                 className="flex items-center gap-1 px-2.5 py-1 rounded-full text-xs text-[#a08060] border border-[#e8ddd0] hover:text-[#7a5230]">
                 <X className="h-3 w-3" />清除篩選
@@ -1249,14 +1262,22 @@ const mainPhotosCount = initialCards.filter(c => c.main_photo).length
                   </button>
                 )
               })}
-              <button onClick={() => setChanghuiFilter(v => !v)}
-                className={`px-3 py-1.5 rounded-full text-sm font-medium border transition-all duration-200 ${
-                  changhuiFilter
-                    ? 'bg-[#7a5230] text-white border-[#7a5230] shadow-[0_0_10px_rgba(122,82,48,.5),0_0_20px_rgba(122,82,48,.18)]'
-                    : 'bg-white text-[#6b4f38] border-[#e8ddd0] hover:border-[rgba(122,82,48,.4)] hover:text-[#7a5230] hover:shadow-[0_0_8px_rgba(122,82,48,.28)]'
-                }`}>
-                長輝
-              </button>
+              {settings.vendorTags.map(vendor => (
+                <button key={`vendor:${vendor}`} onClick={() => toggleVendor(vendor)}
+                  className={`px-3 py-1.5 rounded-full text-sm font-medium border transition-all duration-200 ${
+                    selectedVendors.has(vendor)
+                      ? 'bg-[#7a5230] text-white border-[#7a5230] shadow-[0_0_10px_rgba(122,82,48,.5),0_0_20px_rgba(122,82,48,.18)]'
+                      : 'bg-white text-[#6b4f38] border-[#e8ddd0] hover:border-[rgba(122,82,48,.4)] hover:text-[#7a5230] hover:shadow-[0_0_8px_rgba(122,82,48,.28)]'
+                  }`}>
+                  {vendor}
+                </button>
+              ))}
+              {canManageTags && (
+                <button type="button" onClick={() => setTagsManagerOpen(true)} title="管理標籤" aria-label="管理標籤"
+                  className="flex items-center justify-center w-8 h-8 rounded-full border border-dashed border-[rgba(122,82,48,.3)] text-[#a08060] hover:text-[#7a5230] hover:border-[rgba(122,82,48,.5)] transition-colors">
+                  <Settings className="h-4 w-4" />
+                </button>
+              )}
             </div>
             {/* 次級篩選：緊接在類別下方 */}
             {selectedCats.size === 1 &&
@@ -1863,6 +1884,8 @@ const mainPhotosCount = initialCards.filter(c => c.main_photo).length
         onConfirm={() => { setConfirmOpen(false); confirmConfig.onConfirm() }}
         onCancel={() => setConfirmOpen(false)}
       />
+
+      {tagsManagerOpen && <HomeTagsManagerDialog onClose={() => setTagsManagerOpen(false)} />}
     </>
   )
 }
