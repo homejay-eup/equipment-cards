@@ -74,6 +74,9 @@ interface SummaryRow {
   ok_count: number; bad_count: number
 }
 
+/** 品名比對用：忽略空格、英文大小寫、全半形 */
+const normName = (s: string) => s.normalize('NFKC').replace(/\s+/g, '').toLowerCase()
+
 /** 產品 × 倉庫 數量（只含角色看得到的倉）；庫存頁與盤點表共用。錯誤會丟出 { code, message } */
 export async function loadProducts(access: InventoryAccess) {
   const db = getServiceClient()
@@ -132,6 +135,12 @@ export async function loadProducts(access: InventoryAccess) {
   timing.cards = Date.now() - T0
   const products = new Map<string, InvProductRow>()
   const whs = new Map<string, string>()   // 倉 → 區域
+  // 對照表沒有料號時的備援：品名只對得到「唯一一張」料卡才算數（同名多張就不猜）
+  const pidByName = new Map<string, string | null>()
+  cardName.forEach((name, id) => {
+    const k = normName(name ?? '')
+    if (k) pidByName.set(k, pidByName.has(k) ? null : id)
+  })
   for (const r of rows) {
     if (!canSee(access, r.warehouse)) continue
     whs.set(r.warehouse, r.region ?? '')
@@ -139,8 +148,10 @@ export async function loadProducts(access: InventoryAccess) {
     const key = r.product_id ? r.product_id : `name:${type}|${r.name}`
     let p = products.get(key)
     if (!p) {
-      const onCard = !!(r.product_id && cardName.has(r.product_id))
-      p = { key, pid: r.product_id, name: onCard ? cardName.get(r.product_id!)! : (r.name || type), crmNames: [], type, onCard, cells: {} }
+      // 備援只補顯示用的料號／品名；key 維持原樣，條碼明細、移交扣除、搜尋才接得起來
+      const pid = r.product_id ?? pidByName.get(normName(r.name ?? '')) ?? null
+      const onCard = !!(pid && cardName.has(pid))
+      p = { key, pid, name: onCard ? cardName.get(pid!)! : (r.name || type), crmNames: [], type, onCard, cells: {} }
       products.set(key, p)
     }
     if (r.name && !p.crmNames.includes(r.name)) p.crmNames.push(r.name)
