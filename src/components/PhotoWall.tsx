@@ -15,7 +15,7 @@ import CardFormDialog from '@/components/CardFormDialog'
 import UserMenu from '@/components/UserMenu'
 import BatchImportDialog from '@/components/BatchImportDialog'
 import ConfirmDialog from '@/components/ConfirmDialog'
-import HomeTagsManagerDialog from '@/components/HomeTagsManagerDialog'
+import HomeTagsManagerDialog, { loadHomeTags } from '@/components/HomeTagsManagerDialog'
 import GroupsPanel from '@/components/GroupsPanel'
 import SubfilterTagBar from '@/components/SubfilterTagBar'
 import QuotesClient from '@/components/QuotesClient'
@@ -109,6 +109,11 @@ export default function PhotoWall({ initialCards, isAdmin, settings, userEmail, 
   const canUseBookmarks  = permissions.includes('use_bookmarks')
   const canPrint         = permissions.includes('print_cards')
   const canManageTags    = permissions.includes('manage_roles') || permissions.includes('edit_card_category')
+
+  // 可管理標籤的人：先在背景抓好資料，開視窗不用等
+  useEffect(() => {
+    if (canManageTags) loadHomeTags().catch(() => { /* 開視窗時會再抓並顯示錯誤 */ })
+  }, [canManageTags])
 
   const [localSubfilterConfig, setLocalSubfilterConfig] = useState<Record<string, string[]>>(subfilterConfig ?? {})
 

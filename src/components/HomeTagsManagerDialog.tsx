@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { X, Plus, Pencil, Check, ArrowUp, ArrowDown, GripVertical, Loader2 } from 'lucide-react'
 import ConfirmDialog from '@/components/ConfirmDialog'
+import ThemedSelect from '@/components/maintenance/ThemedSelect'
 
 interface Props {
   onClose: () => void
@@ -31,10 +32,30 @@ function move<T>(list: T[], from: number, to: number): T[] {
   return next
 }
 
+const toRows = (categories: string[]): Row[] => categories.map(c => ({ key: c, name: c, origin: c }))
+
+// 進首頁時先在背景抓好，開視窗直接顯示上次的內容；開啟後仍會再抓一次最新的
+let cached: Loaded | null = null
+let inflight: Promise<Loaded> | null = null
+
+export function loadHomeTags(): Promise<Loaded> {
+  inflight ??= (async () => {
+    const res = await fetch('/api/home-tags', { cache: 'no-store' })
+    const json = await res.json()
+    if (!res.ok) {
+      if (res.status === 403) cached = null
+      throw new Error(json.error ?? '讀取失敗')
+    }
+    cached = json as Loaded
+    return cached
+  })().finally(() => { inflight = null })
+  return inflight
+}
+
 export default function HomeTagsManagerDialog({ onClose }: Props) {
-  const [data,      setData]      = useState<Loaded | null>(null)
-  const [rows,      setRows]      = useState<Row[]>([])
-  const [vendors,   setVendors]   = useState<string[]>([])
+  const [data,      setData]      = useState<Loaded | null>(() => cached)
+  const [rows,      setRows]      = useState<Row[]>(() => toRows(cached?.categories ?? []))
+  const [vendors,   setVendors]   = useState<string[]>(() => cached?.vendorTags ?? [])
   const [input,     setInput]     = useState('')
   const [editing,   setEditing]   = useState<{ key: string; value: string } | null>(null)
   const [error,     setError]     = useState<string | null>(null)
@@ -42,21 +63,29 @@ export default function HomeTagsManagerDialog({ onClose }: Props) {
   const [confirm,   setConfirm]   = useState<string | null>(null)
   const savingRef = useRef(false)
   const newKeyRef = useRef(0)
+  const touchedRef = useRef(false)   // 使用者已經動手改了，就不能用新資料蓋掉畫面
 
   useEffect(() => {
     let cancelled = false
     ;(async () => {
       try {
-        const res = await fetch('/api/home-tags', { cache: 'no-store' })
-        const json = await res.json()
+        const loaded = await loadHomeTags()
         if (cancelled) return
-        if (!res.ok) { setError(json.error ?? '讀取失敗'); return }
-        const loaded = json as Loaded
+        if (touchedRef.current) {
+          // 只更新張數；原清單保持開窗時的版本，儲存時伺服器會比對
+          setData(prev => prev && {
+            ...prev,
+            categoryCounts: loaded.categoryCounts,
+            vendorCounts: loaded.vendorCounts,
+            pendingRenames: loaded.pendingRenames,
+          })
+          return
+        }
         setData(loaded)
-        setRows(loaded.categories.map(c => ({ key: c, name: c, origin: c })))
+        setRows(toRows(loaded.categories))
         setVendors(loaded.vendorTags)
-      } catch {
-        if (!cancelled) setError('讀取失敗，請關閉後再試一次')
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : '讀取失敗，請關閉後再試一次')
       }
     })()
     return () => { cancelled = true }
@@ -107,6 +136,7 @@ export default function HomeTagsManagerDialog({ onClose }: Props) {
   const categoriesDirty = !!data && !sameList(names, data.categories)
   const vendorsDirty    = !!data && !sameList(vendors, data.vendorTags)
   const dirty = categoriesDirty || vendorsDirty
+  touchedRef.current = dirty || !!editing || !!input
 
   async function send(body: unknown) {
     if (savingRef.current) return
@@ -161,7 +191,7 @@ export default function HomeTagsManagerDialog({ onClose }: Props) {
   }
 
   const iconBtn = 'p-1 text-[#a08060] hover:text-[#7a5230] disabled:opacity-30 transition-colors flex-shrink-0'
-  const selectCls = 'w-full text-sm border border-[rgba(122,82,48,.2)] rounded-md px-2 py-1.5 bg-[#faf6f0] text-[#2c1e12] focus:outline-none focus:ring-1 focus:ring-[#c49a72]'
+  const inputCls = 'w-full text-sm border border-[rgba(122,82,48,.2)] rounded-md px-2 py-1.5 bg-[#faf6f0] text-[#2c1e12] focus:outline-none focus:ring-1 focus:ring-[#c49a72]'
 
   return (
     <>
@@ -243,7 +273,7 @@ export default function HomeTagsManagerDialog({ onClose }: Props) {
                   <div className="flex gap-1">
                     <input value={input} onChange={e => setInput(e.target.value)}
                       onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); addCategory() } }}
-                      placeholder="新增分類…" className={`${selectCls} flex-1 min-w-0`} />
+                      placeholder="新增分類…" className={`${inputCls} flex-1 min-w-0`} />
                     <button type="button" onClick={addCategory} disabled={!input.trim()} title="加入清單"
                       className="p-2 rounded-md bg-[rgba(122,82,48,.07)] hover:bg-[rgba(122,82,48,.14)] disabled:opacity-40 flex-shrink-0">
                       <Plus className="h-4 w-4 text-[#6b4f38]" />
@@ -278,14 +308,22 @@ export default function HomeTagsManagerDialog({ onClose }: Props) {
                         </li>
                       ))}
                     </ul>
-                    <select value="" aria-label="加入廠商標籤" className={selectCls}
-                      onChange={e => { const v = e.target.value; if (v) setVendors(prev => prev.includes(v) ? prev : [...prev, v]) }}>
-                      <option value="">＋ 從料卡現有廠商挑一個加入…</option>
-                      {Object.entries(data.vendorCounts)
-                        .filter(([v]) => !vendors.includes(v))
-                        .sort((a, b) => b[1] - a[1])
-                        .map(([v, n]) => <option key={v} value={v}>{v}（{n} 張）</option>)}
-                    </select>
+                    {/* 清單往下展開，視窗內容可能捲不到，打開後自動捲到看得見 */}
+                    <div className="flex" onClick={e => {
+                      const wrap = e.currentTarget
+                      requestAnimationFrame(() => wrap.querySelector('[role="listbox"]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
+                    }}>
+                      <ThemedSelect
+                        value=""
+                        ariaLabel="加入廠商標籤"
+                        placeholder="＋ 從料卡現有廠商挑一個加入…"
+                        options={Object.entries(data.vendorCounts)
+                          .filter(([v]) => !vendors.includes(v))
+                          .sort((a, b) => b[1] - a[1])
+                          .map(([v, n]) => ({ value: v, label: `${v}（${n} 張）` }))}
+                        onChange={v => setVendors(prev => prev.includes(v) ? prev : [...prev, v])}
+                      />
+                    </div>
                   </section>
                 )}
               </>

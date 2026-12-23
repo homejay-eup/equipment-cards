@@ -30,7 +30,7 @@ function getService() {
 async function authorize() {
   const { data: { user } } = await createSupabaseServerClient().auth.getUser()
   if (!user?.email) return null
-  const { permissions } = await getUserRoleWithPermissions()
+  const { permissions } = await getUserRoleWithPermissions(user.email)
   if (!permissions.includes('manage_roles') && !permissions.includes('edit_card_category')) return null
   return { email: user.email, canEditVendors: permissions.includes('read_vendor') }
 }
