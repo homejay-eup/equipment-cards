@@ -3,7 +3,9 @@ import { v2 as cloudinary } from 'cloudinary'
 import { createClient } from '@supabase/supabase-js'
 import { requireAdmin, getUserRoleWithPermissions } from '@/lib/admin'
 import { createSupabaseServerClient } from '@/lib/supabase-server'
-import { validateRichContent } from '@/lib/richContentValidation'
+import { validateRichContent, type RichContentImage } from '@/lib/richContentValidation'
+import { destroyOwnImages } from '@/lib/maintenanceCloudinary'
+import { EXPORT_NOTE_IMAGE_FOLDER } from '@/types/exportNotes'
 
 function getSupabase() {
   return createClient(
@@ -200,6 +202,13 @@ export async function DELETE(
       publicIds.map(id => cdn.uploader.destroy(id))
     )
 
+    // 出口須知會隨料卡一起刪除（ON DELETE CASCADE），先記下圖片，刪除成功後再清
+    const { data: exportNotes, error: exportNotesError } = await supabase
+      .from('card_export_notes')
+      .select('content_image_urls')
+      .eq('equipment_id', params.id)
+    if (exportNotesError) console.error('[cards] export notes lookup error', exportNotesError)
+
     // 3. 刪除 Supabase 資料
     const { error: deleteError } = await supabase
       .from('equipment_cards')
@@ -207,6 +216,11 @@ export async function DELETE(
       .eq('equipment_id', params.id)
 
     if (deleteError) throw deleteError
+
+    await destroyOwnImages(
+      (exportNotes ?? []).flatMap(n => (n.content_image_urls ?? []) as RichContentImage[]),
+      '料卡已刪除', EXPORT_NOTE_IMAGE_FOLDER,
+    )
 
     return NextResponse.json({ ok: true })
   } catch (err) {

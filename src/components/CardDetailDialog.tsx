@@ -8,6 +8,7 @@ import { ChevronLeft, ChevronRight, ImageOff, Maximize2, Minimize2, Pencil, Prin
 import { logUsageEvent } from '@/lib/analyticsClient'
 import RichContentView from '@/components/tracker/RichContentView'
 import UpdateImageLightbox from '@/components/UpdateImageLightbox'
+import { useExportNotes } from '@/components/export-notes/useExportNotes'
 import { prefersReducedMotion } from '@/hooks/useFlipAnimation'
 
 interface Props {
@@ -63,6 +64,9 @@ export default function CardDetailDialog({ card, open, onClose, activeStatus, is
   const [expanded, setExpanded] = useState(false)
   const [lightbox, setLightbox] = useState<{ images: { public_id: string; url: string }[]; index: number } | null>(null)
   const openLightbox = useCallback((images: { public_id: string; url: string }[], index: number) => setLightbox({ images, index }), [])
+
+  // 出口須知（需要「看」或「編輯」出口須知權限；沒有權限時 section／dialogs 都是 null）
+  const exportNotes = useExportNotes({ equipmentId: card.equipment_id, open, permissions })
 
   // 使用統計埋點：Dialog 開啟時記錄一次料卡瀏覽
   useEffect(() => {
@@ -759,6 +763,7 @@ export default function CardDetailDialog({ card, open, onClose, activeStatus, is
                     />
                   </div>
                 )}
+                {exportNotes.section}
                 {permissions.includes('read_weight') && card.net_weight != null && (
                   <div>
                     <p className="text-xs text-[#a08060] mb-1">淨重</p>
@@ -882,6 +887,7 @@ export default function CardDetailDialog({ card, open, onClose, activeStatus, is
                         />
                       </div>
                     )}
+                    {exportNotes.section}
                     {permissions.includes('read_weight') && card.net_weight != null && (
                       <div>
                         <p className="text-xs text-[#a08060] mb-1">淨重</p>
@@ -942,6 +948,7 @@ export default function CardDetailDialog({ card, open, onClose, activeStatus, is
         )}
       </DialogContent>
     </Dialog>
+    {exportNotes.dialogs}
     {lightbox && (
       <UpdateImageLightbox
         images={lightbox.images}

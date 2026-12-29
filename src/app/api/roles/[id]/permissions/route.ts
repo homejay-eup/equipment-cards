@@ -28,6 +28,7 @@ const VALID_PERMISSION_KEYS = [
   'view_own_packages', 'edit_own_packages', 'share_own_packages', 'view_shared_packages',
   'manage_maintenance_info',
   'print_cards',
+  'view_export_notes', 'edit_export_notes',
   'view_residual', 'edit_residual',
   'view_inventory', 'view_inventory_barcodes', 'refresh_inventory', 'export_stocktake', 'view_erp_inventory', 'upload_erp_inventory',
   'view_inventory_transfers', 'view_inventory_idle_tech',

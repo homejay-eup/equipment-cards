@@ -8,10 +8,10 @@ import type { RichContentImage } from '@/lib/richContentValidation'
 
 // 與 /api/maintenance/rules/content-signature 的 folder 一致
 export const MAINTENANCE_RULE_IMAGE_FOLDER = 'equipment-cards/maintenance-rules'
-const FOLDER_PREFIX = `${MAINTENANCE_RULE_IMAGE_FOLDER}/`
 
 /**
  * best effort：清除規則內容圖片。必須在 DB 寫入完成之後呼叫。
+ * - folder：圖片所屬功能的資料夾，預設維修資訊；其他功能（如出口須知）要傳自己的。
  * - 只處理 public_id 以本功能 folder 開頭者，其餘忽略（public_id 由前端送來，
  *   不加限制會讓有權限者藉「寫入再移除」刪掉其他功能的圖片）。
  * - 規則之間不共用圖片，不需查詢其他規則引用。
@@ -20,11 +20,12 @@ const FOLDER_PREFIX = `${MAINTENANCE_RULE_IMAGE_FOLDER}/`
 export async function destroyOwnImages(
   images: Array<Partial<RichContentImage> | null | undefined>,
   actionLabel: string,
+  folder: string = MAINTENANCE_RULE_IMAGE_FOLDER,
 ): Promise<string | null> {
   const ids = Array.from(new Set(
     images
       .map((img) => img?.public_id)
-      .filter((id): id is string => typeof id === 'string' && id.startsWith(FOLDER_PREFIX)),
+      .filter((id): id is string => typeof id === 'string' && id.startsWith(`${folder}/`)),
   ))
   if (ids.length === 0) return null
 
