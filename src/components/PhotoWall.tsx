@@ -16,6 +16,7 @@ import UserMenu from '@/components/UserMenu'
 import BatchImportDialog from '@/components/BatchImportDialog'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import HomeTagsManagerDialog, { loadHomeTags } from '@/components/HomeTagsManagerDialog'
+import AddToGroupPopover, { rememberRecentGroups } from '@/components/AddToGroupPopover'
 import GroupsPanel from '@/components/GroupsPanel'
 import SubfilterTagBar from '@/components/SubfilterTagBar'
 import QuotesClient from '@/components/QuotesClient'
@@ -26,7 +27,7 @@ import SystemAdminClient from '@/components/admin/SystemAdminClient'
 import ResidualClient from '@/components/residual/ResidualClient'
 import StandardPriceSheetClient from '@/components/standard-prices/StandardPriceSheetClient'
 import InventoryHub from '@/components/inventory/InventoryHub'
-import { Search, X, ArrowUp, ArrowDown, Plus, Trash2, Loader2, CheckSquare, Printer, FileUp, FileDown, Users, ChevronDown, SlidersHorizontal, AlertTriangle, Star, Folder, Check, ClipboardList, Receipt, FileText, LayoutGrid, Package, Wrench, Settings, Tags, Calculator, Warehouse, List as ListIcon } from 'lucide-react'
+import { Search, X, ArrowUp, ArrowDown, Plus, Trash2, Loader2, CheckSquare, Printer, FileUp, FileDown, Users, ChevronDown, SlidersHorizontal, AlertTriangle, Star, ClipboardList, Receipt, FileText, LayoutGrid, Package, Wrench, Settings, Tags, Calculator, Warehouse, List as ListIcon } from 'lucide-react'
 import TrackerClient from '@/app/tracker/TrackerClient'
 import type { Issue } from '@/app/tracker/page'
 import type { EquipmentPackage, SharedEquipmentPackage } from '@/hooks/usePackages'
@@ -757,6 +758,7 @@ export default function PhotoWall({ initialCards, isAdmin, settings, userEmail, 
     const toRemove = Array.from(currentIds).filter(id => !popupPendingIds.has(id))
     setAddToGroupPopup(null)
     if (toAdd.length === 0 && toRemove.length === 0) return
+    rememberRecentGroups(toAdd)
     const now = new Date().toISOString()
     setGroups(prev => prev.map(g => {
       if (toAdd.includes(g.id)) return { ...g, group_items: [{ equipment_id: card.equipment_id, added_at: now, quantity: 1, sort_order: Math.max(0, ...g.group_items.map(i => i.sort_order)) + 1000 }, ...g.group_items] }
@@ -1816,67 +1818,23 @@ const mainPhotosCount = initialCards.filter(c => c.main_photo).length
         )
       })()}
 
-      {/* 加入組合 popup（fixed，定位在按鈕上方） */}
+      {/* 加入組合 popup */}
       {addToGroupPopup && (
-        <div
+        <AddToGroupPopover
+          key={addToGroupPopup.card.equipment_id}
           ref={addToGroupPopupRef}
-          style={{
-            position: 'fixed',
-            top: addToGroupPopup.rect.top - 6,
-            left: addToGroupPopup.rect.left,
-            zIndex: 9999,
-            transform: 'translateY(-100%)',
-          }}
-          className="bg-[#fff9f4] border border-[rgba(122,82,48,.2)] rounded-xl shadow-xl overflow-hidden min-w-[11rem] max-w-[15rem]"
-        >
-          <div className="px-3 py-2 border-b border-[rgba(122,82,48,.08)]">
-            <p className="text-[10px] font-semibold text-[#a08060] uppercase tracking-wider">加入組合</p>
-          </div>
-          {nonDefaultGroups.length === 0 ? (
-            <p className="px-3 py-3 text-xs text-[#a08060]">尚無組合，請至「我的關注」建立</p>
-          ) : (
-            <>
-              <div className="max-h-48 overflow-y-auto">
-                {nonDefaultGroups.map(group => {
-                  const isPending = popupPendingIds.has(group.id)
-                  return (
-                    <button
-                      key={group.id}
-                      onClick={() => setPopupPendingIds(prev => {
-                        const next = new Set(prev)
-                        if (next.has(group.id)) next.delete(group.id); else next.add(group.id)
-                        return next
-                      })}
-                      className="w-full text-left px-3 py-2 flex items-center gap-2 transition-colors hover:bg-[rgba(122,82,48,.06)]"
-                    >
-                      <span className={`flex-shrink-0 w-3.5 h-3.5 rounded border flex items-center justify-center transition-colors ${
-                        isPending ? 'bg-[#7a5230] border-[#7a5230]' : 'border-[#d0b898]'
-                      }`}>
-                        {isPending && <Check className="h-2.5 w-2.5 text-white" />}
-                      </span>
-                      <Folder className="h-3.5 w-3.5 flex-shrink-0 text-[#c49a72]" />
-                      <span className="flex-1 truncate text-xs text-[#4a3422]">{group.name}</span>
-                    </button>
-                  )
-                })}
-              </div>
-              <div className="px-3 py-2 border-t border-[rgba(122,82,48,.08)] flex gap-2 justify-end">
-                <button
-                  onClick={() => setAddToGroupPopup(null)}
-                  className="px-2.5 py-1 text-xs text-[#a08060] hover:text-[#7a5230] transition-colors"
-                >
-                  取消
-                </button>
-                <button
-                  onClick={handleConfirmAddToGroups}
-                  className="px-2.5 py-1 text-xs bg-[#7a5230] text-white rounded-lg hover:bg-[#9c6b42] transition-colors"
-                >
-                  確定
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+          cardName={addToGroupPopup.card.name}
+          rect={addToGroupPopup.rect}
+          groups={nonDefaultGroups}
+          selectedIds={popupPendingIds}
+          onToggle={id => setPopupPendingIds(prev => {
+            const next = new Set(prev)
+            if (next.has(id)) next.delete(id); else next.add(id)
+            return next
+          })}
+          onCancel={() => setAddToGroupPopup(null)}
+          onConfirm={handleConfirmAddToGroups}
+        />
       )}
 
       <ConfirmDialog
