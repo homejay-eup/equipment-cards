@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { requireAdmin } from '@/lib/admin'
+import { readAllRows } from '@/lib/readAllRows'
+import type { EquipmentCard } from '@/types/equipment'
 
 function getSupabase() {
   return createClient(
@@ -26,17 +28,20 @@ export async function GET() {
   }
 
   const supabase = getSupabase()
-  const { data: cards, error } = await supabase
-    .from('equipment_cards')
-    .select('equipment_id, name, category, vendor, status, tags, notes, net_weight, is_new')
-    .order('equipment_id', { ascending: true })
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  type Row = Pick<EquipmentCard, 'equipment_id' | 'name' | 'category' | 'vendor' | 'status' | 'tags' | 'notes' | 'net_weight' | 'is_new'>
+  let cards: Row[]
+  try {
+    cards = await readAllRows<Row>((from, to) => supabase
+      .from('equipment_cards')
+      .select('equipment_id, name, category, vendor, status, tags, notes, net_weight, is_new')
+      .order('equipment_id', { ascending: true })
+      .range(from, to))
+  } catch (error) {
+    return NextResponse.json({ error: (error as { message?: string })?.message ?? '匯出失敗' }, { status: 500 })
   }
 
   const headerRow = 'equipment_id,name,category,vendor,status,tags,notes,net_weight,is_new'
-  const dataRows = (cards ?? []).map(card => [
+  const dataRows = cards.map(card => [
     csvEscape(card.equipment_id),
     csvEscape(card.name),
     csvEscape(card.category),

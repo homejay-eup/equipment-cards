@@ -9,6 +9,7 @@ import PhotoWall from '@/components/PhotoWall'
 import { createSupabaseServerClient } from '@/lib/supabase-server'
 import { assertStillAuthorized, getUserRoleWithPermissions } from '@/lib/admin'
 import { getSettings } from '@/lib/settings'
+import { readAllRows } from '@/lib/readAllRows'
 import { getServiceClient, getCallerDepartmentId } from '@/lib/departments'
 import type { Issue } from '@/app/tracker/page'
 import type { EquipmentPackage, SharedEquipmentPackage } from '@/hooks/usePackages'
@@ -18,16 +19,16 @@ async function getEquipmentCards(): Promise<EquipmentCard[]> {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
   )
-  const { data, error } = await supabase
-    .from('equipment_cards')
-    .select('*')
-    .order('equipment_id')
-
-  if (error) {
+  try {
+    return await readAllRows<EquipmentCard>((from, to) => supabase
+      .from('equipment_cards')
+      .select('*')
+      .order('equipment_id')
+      .range(from, to))
+  } catch (error) {
     console.error('Supabase error:', error)
     return []
   }
-  return data ?? []
 }
 
 async function getUserBookmarkNotes(userId: string): Promise<Record<string, string>> {
