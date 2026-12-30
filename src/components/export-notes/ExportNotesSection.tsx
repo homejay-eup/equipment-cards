@@ -13,6 +13,8 @@ interface Props {
   current: CardExportNote | null
   onSelect: (country: string) => void
   canEdit: boolean
+  /** 確認內容是最新的之前，按鈕先不能按 */
+  editable: boolean
   onAdd: () => void
   onEdit: (note: CardExportNote) => void
   onDelete: (note: CardExportNote) => void
@@ -27,7 +29,7 @@ const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit' })
 
 export default function ExportNotesSection({
-  loading, loadError, onRetry, notes, current, onSelect, canEdit, onAdd, onEdit, onDelete,
+  loading, loadError, onRetry, notes, current, onSelect, canEdit, editable, onAdd, onEdit, onDelete,
   deletePending, deleteError, onImageClick,
 }: Props) {
   return (
@@ -35,7 +37,7 @@ export default function ExportNotesSection({
       <div className="flex items-center justify-between gap-2 mb-2">
         <p className="text-sm font-semibold text-[#5a3820]">出口須知</p>
         {canEdit && (
-          <button type="button" onClick={onAdd} className={ACTION}>
+          <button type="button" onClick={onAdd} disabled={!editable} className={ACTION}>
             <Plus className="h-3.5 w-3.5" />新增國家
           </button>
         )}
@@ -87,10 +89,10 @@ export default function ExportNotesSection({
             </p>
             {canEdit && (
               <div className="flex gap-1.5">
-                <button type="button" onClick={() => onEdit(current)} disabled={deletePending} className={ACTION}>
+                <button type="button" onClick={() => onEdit(current)} disabled={deletePending || !editable} className={ACTION}>
                   <Pencil className="h-3 w-3" />修改
                 </button>
-                <button type="button" onClick={() => onDelete(current)} disabled={deletePending} className={ACTION}>
+                <button type="button" onClick={() => onDelete(current)} disabled={deletePending || !editable} className={ACTION}>
                   {deletePending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}刪除
                 </button>
               </div>

@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { createSupabaseBrowserClient } from '@/lib/supabase-browser'
 import { clearSessionId } from '@/lib/analyticsClient'
 import { clearSwr } from '@/lib/swrCache'
+import { clearExportNotesCache } from '@/components/export-notes/exportNotesCache'
 
 interface UserMenuProps {
   email: string
@@ -17,6 +18,7 @@ export default function UserMenu({ email }: UserMenuProps) {
     await supabase.auth.signOut()
     clearSessionId()
     clearSwr()
+    clearExportNotesCache()
     router.push('/login')
     router.refresh()
   }

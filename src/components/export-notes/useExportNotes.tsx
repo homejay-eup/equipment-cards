@@ -8,12 +8,22 @@ import { EXPORT_NOTES_EDIT_PERMISSION, EXPORT_NOTES_VIEW_PERMISSION, type CardEx
 import ExportNotesSection from './ExportNotesSection'
 import ExportNoteEditorDialog from './ExportNoteEditorDialog'
 import ModalLayer from './ModalLayer'
+import {
+  beginCacheRead, clearExportNotesCache, exportNotesUrl, getCachedNotes, notifyNotesChanged, onNotesChanged, preloadExportNotes, updateCachedNotes,
+} from './exportNotesCache'
 
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
   | { status: 'forbidden' }
-  | { status: 'ready'; notes: CardExportNote[]; canEdit: boolean }
+  /** confirmed＝已向伺服器確認是最新；先顯示暫存時為 false，確認前不能修改，以免蓋掉別人剛存的內容 */
+  | { status: 'ready'; notes: CardExportNote[]; canEdit: boolean; confirmed: boolean; refreshError: string | null }
+
+/** 有暫存就先顯示暫存，沒有才顯示讀取中 */
+function initialState(url: string): LoadState {
+  const cached = getCachedNotes(url)
+  return cached ? { status: 'ready', ...cached, confirmed: false, refreshError: null } : { status: 'loading' }
+}
 
 interface Options {
   equipmentId: string
@@ -22,21 +32,21 @@ interface Options {
 }
 
 /**
- * 料卡細節的出口須知。資料只放在記憶體（不進 localStorage／swrCache），權限由 API 把關。
+ * 料卡細節的出口須知。開過的先顯示暫存（只在記憶體，見 exportNotesCache）再背景確認，權限由 API 把關。
  * 料卡細節的手機版與桌機版是兩段同時存在的畫面，所以狀態統一放在這裡：
  * section 兩邊各放一份，dialogs 只放一份。
  */
 export function useExportNotes({ equipmentId, open, permissions }: Options): { section: ReactNode; dialogs: ReactNode } {
   const enabled = open && (permissions.includes(EXPORT_NOTES_VIEW_PERMISSION) || permissions.includes(EXPORT_NOTES_EDIT_PERMISSION))
-  const url = `/api/cards/${encodeURIComponent(equipmentId)}/export-notes`
+  const url = exportNotesUrl(equipmentId)
 
-  const [loaded, setLoaded] = useState<{ url: string; state: LoadState }>({ url, state: { status: 'loading' } })
-  // 換料卡的當下，舊資料一律視為讀取中，不會閃過上一張的內容
-  const state: LoadState = loaded.url === url ? loaded.state : { status: 'loading' }
+  const [loaded, setLoaded] = useState<{ url: string; state: LoadState }>(() => ({ url, state: initialState(url) }))
+  // 換料卡的當下只看這張料卡自己的暫存，不會閃過上一張的內容
+  const state: LoadState = loaded.url === url ? loaded.state : initialState(url)
   const setState = useCallback((next: LoadState | ((prev: LoadState) => LoadState)) => {
     setLoaded(prev => ({
       url,
-      state: typeof next === 'function' ? next(prev.url === url ? prev.state : { status: 'loading' }) : next,
+      state: typeof next === 'function' ? next(prev.url === url ? prev.state : initialState(url)) : next,
     }))
   }, [url])
   const [selected, setSelected] = useState<string | null>(null)
@@ -50,18 +60,29 @@ export function useExportNotes({ equipmentId, open, permissions }: Options): { s
 
   const load = useCallback(async () => {
     const request = ++requestRef.current
-    setState({ status: 'loading' })
+    setState(initialState(url))
+    const store = beginCacheRead(url)
     let next: LoadState
     try {
       const res = await fetch(url, { cache: 'no-store' })
       const json = await res.json().catch(() => ({}))
-      if (res.ok && Array.isArray(json.notes)) next = { status: 'ready', notes: json.notes, canEdit: json.canEdit === true }
-      else if (res.status === 403) next = { status: 'forbidden' }
-      else next = { status: 'error', message: json.error ?? '讀取失敗' }
+      if (res.ok && Array.isArray(json.notes)) {
+        const value = { notes: json.notes as CardExportNote[], canEdit: json.canEdit === true }
+        store(value)
+        next = { status: 'ready', ...value, confirmed: true, refreshError: null }
+      } else {
+        // 登入過期、權限被收回、料卡看不到了：暫存一起清掉，不留內容
+        if ([401, 403, 404].includes(res.status)) clearExportNotesCache()
+        next = res.status === 403 ? { status: 'forbidden' } : { status: 'error', message: json.error ?? '讀取失敗' }
+      }
     } catch {
       next = { status: 'error', message: '讀取失敗，請檢查網路' }
     }
-    if (request === requestRef.current) setState(next)
+    if (request !== requestRef.current) return
+    const cached = next.status === 'error' ? getCachedNotes(url) : null
+    setState(cached && next.status === 'error'
+      ? { status: 'ready', ...cached, confirmed: false, refreshError: '目前顯示的是先前讀到的內容，無法確認是否最新' }
+      : next)
   }, [url, setState])
 
   useEffect(() => {
@@ -71,9 +92,14 @@ export function useExportNotes({ equipmentId, open, permissions }: Options): { s
     setDeleting(null)
     setDeleteError(null)
     setLightbox(null)
-    if (enabled) void load()
+    if (enabled) {
+      void load()
+      void preloadExportNotes()
+    }
     return () => { requests.current++ }
   }, [enabled, load])
+
+  useEffect(() => enabled ? onNotesChanged(changed => { if (changed === url) void load() }) : undefined, [enabled, load, url])
 
   if (!enabled || state.status === 'forbidden') return { section: null, dialogs: null }
 
@@ -81,13 +107,12 @@ export function useExportNotes({ equipmentId, open, permissions }: Options): { s
   const current = notes.find(n => n.country === selected) ?? notes[0] ?? null
 
   function handleSaved(note: CardExportNote) {
+    const apply = (list: CardExportNote[]) => list.some(n => n.country === note.country)
+      ? list.map(n => n.country === note.country ? note : n)
+      : [...list, note]
+    updateCachedNotes(url, apply)
     if (state.status !== 'ready') void load()
-    setState(prev => prev.status !== 'ready' ? prev : {
-      ...prev,
-      notes: prev.notes.some(n => n.country === note.country)
-        ? prev.notes.map(n => n.country === note.country ? note : n)
-        : [...prev.notes, note],
-    })
+    setState(prev => prev.status !== 'ready' ? prev : { ...prev, notes: apply(prev.notes) })
     setSelected(note.country)
     setDeleteError(null)
     setEditing(null)
@@ -112,11 +137,15 @@ export function useExportNotes({ equipmentId, open, permissions }: Options): { s
       failure = '刪除失敗，請檢查網路後再試一次'
     }
     setDeletePending(false)
-    if (request !== requestRef.current) return
+    const apply = (list: CardExportNote[]) => list.filter(n => n.country !== country)
+    // 料卡已經關掉也要更新暫存，否則下次打開會先閃過剛刪掉的內容
+    if (denied) clearExportNotesCache()
+    else if (!failure) updateCachedNotes(url, apply)
+    if (request !== requestRef.current) { notifyNotesChanged(url); return }
     // 登入過期或權限被收回：重新讀取，讓畫面不再留著內容
     if (denied) { void load(); return }
     if (failure) { setDeleteError(failure); return }
-    setState(prev => prev.status !== 'ready' ? prev : { ...prev, notes: prev.notes.filter(n => n.country !== country) })
+    setState(prev => prev.status !== 'ready' ? prev : { ...prev, notes: apply(prev.notes) })
     setSelected(null)
   }
 
@@ -124,12 +153,13 @@ export function useExportNotes({ equipmentId, open, permissions }: Options): { s
     section: (
       <ExportNotesSection
         loading={state.status === 'loading'}
-        loadError={state.status === 'error' ? state.message : null}
+        loadError={state.status === 'error' ? state.message : state.status === 'ready' ? state.refreshError : null}
         onRetry={() => void load()}
         notes={notes}
         current={current}
         onSelect={country => { setSelected(country); setDeleteError(null) }}
         canEdit={state.status === 'ready' && state.canEdit}
+        editable={state.status === 'ready' && state.confirmed}
         onAdd={() => setEditing({ note: null })}
         onEdit={note => setEditing({ note })}
         onDelete={note => setDeleting(note.country)}
@@ -146,7 +176,7 @@ export function useExportNotes({ equipmentId, open, permissions }: Options): { s
             note={editing.note}
             existingCountries={notes.map(n => n.country)}
             onSaved={handleSaved}
-            onDenied={() => void load()}
+            onDenied={() => { clearExportNotesCache(); void load() }}
             onClose={() => setEditing(null)}
           />
         )}

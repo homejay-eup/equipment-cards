@@ -20,13 +20,16 @@ function reset() {
 }
 function from(table) {
   let op = 'select', payload, one = false; const filters = []
+  let range = null
   const q = {
-    select() { return q }, order() { return q }, eq(k, v) { filters.push(r => r[k] === v); return q },
+    select() { return q }, order() { return q }, range(a, b) { range = [a, b]; return q },
+    eq(k, v) { filters.push(k === 'equipment_cards.status' ? r => db.equipment_cards.find(c => c.equipment_id === r.equipment_id)?.status === v : r => r[k] === v); return q },
     single() { one = true; return q }, maybeSingle() { one = true; return q },
     insert(p) { op = 'insert'; payload = p; return q }, update(p) { op = 'update'; payload = p; return q }, delete() { op = 'delete'; return q },
     then(res, rej) {
       if (failOn === `${table}:${op}`) return Promise.resolve({ data: null, error: { message: 'boom' } }).then(res, rej)
       let rows = db[table].filter(r => filters.every(f => f(r)))
+      if (range) rows = rows.slice(range[0], range[1] + 1)
       if (op === 'insert') {
         if (db[table].some(r => r.equipment_id === payload.equipment_id && r.country === payload.country))
           return Promise.resolve({ data: null, error: { code: '23505' } }).then(res, rej)
@@ -62,6 +65,7 @@ function load(name) {
   return mod.exports
 }
 const api = load('@/app/api/cards/[id]/export-notes/route')
+const list = load('@/app/api/cards/export-notes/route')
 const sign = load('@/app/api/cards/export-notes-signature/route')
 const card = load('@/app/api/cards/[id]/route')
 const call = (m, body, id = 'A') => api[m]({ json: async () => body }, { params: { id } })
@@ -99,10 +103,18 @@ const realError = console.error
     assert.equal(find('越南').content, '新'); assert.equal(find('泰國').content, '泰'); assert.deepEqual(destroyed, [`${FOLDER}/1`]) })
   await t('修改已被刪除的：404', async () => assert.equal((await call('PATCH', good)).status, 404))
   await t('刪除：只刪該國並清圖', async () => { assert.equal((await call('DELETE', { country: '越南' })).status, 200); assert.ok(!find('越南')); assert.ok(find('泰國')); assert.equal(destroyed.length, 2) })
+  await t('一次讀全部：未登入 401、沒權限 403 且不透露內容', async () => {
+    email = null; assert.equal((await list.GET()).status, 401)
+    email = 't@x'; perms = ['read_all_cards', 'manage_users']; const r = await list.GET(); assert.equal(r.status, 403); assert.deepEqual(Object.keys(r.body), ['error']) })
+  await t('一次讀全部：只看現役的角色拿不到非現役料卡', async () => {
+    perms = ['view_export_notes']; const r = await list.GET(); assert.equal(r.body.canEdit, false); assert.deepEqual(r.body.notes.map(x => x.equipment_id), ['A', 'A'])
+    perms = ['read_all_cards', 'edit_export_notes']; const all = await list.GET(); assert.equal(all.body.canEdit, true); assert.equal(all.body.notes.length, 3) })
+  await t('一次讀全部：超過 1000 筆不會漏', async () => {
+    db.card_export_notes = Array.from({ length: 2000 }, (_, i) => ({ equipment_id: 'A', country: `c${i}` })); assert.equal((await list.GET()).body.notes.length, 2000) })
   await t('圖片簽名：檔名不重複帶資料夾', async () => { const r = await sign.POST(); assert.equal(r.status, 200); assert.equal(signed.folder, FOLDER); assert.ok(!signed.public_id.includes('/')) })
   console.error = () => {}
-  for (const [m, step] of [['GET', 'card_export_notes:select'], ['POST', 'card_export_notes:insert'], ['PATCH', 'card_export_notes:update'], ['DELETE', 'card_export_notes:delete'], ['GET', 'equipment_cards:select']])
-    await t(`資料庫失敗回 500、不動圖片：${m} ${step}`, async () => { failOn = step; assert.equal((await call(m, { country: m === 'POST' ? '印尼' : '越南', content: 'x' })).status, 500); assert.deepEqual(destroyed, []) })
+  for (const [m, step] of [['LIST', 'card_export_notes:select'], ['GET', 'card_export_notes:select'], ['POST', 'card_export_notes:insert'], ['PATCH', 'card_export_notes:update'], ['DELETE', 'card_export_notes:delete'], ['GET', 'equipment_cards:select']])
+    await t(`資料庫失敗回 500、不動圖片：${m} ${step}`, async () => { failOn = step; assert.equal((await (m === 'LIST' ? list.GET() : call(m, { country: m === 'POST' ? '印尼' : '越南', content: 'x' }))).status, 500); assert.deepEqual(destroyed, []) })
   await t('刪除料卡：出口須知圖片一起清', async () => { perms = ['manage_users']; assert.equal((await card.DELETE({}, { params: { id: 'A' } })).status, 200); assert.equal(destroyed.length, 2) })
   await t('刪除料卡失敗：不清出口須知圖片', async () => { perms = ['manage_users']; failOn = 'equipment_cards:delete'; assert.equal((await card.DELETE({}, { params: { id: 'A' } })).status, 500); assert.deepEqual(destroyed, []) })
   await t('資料表還沒建：仍可刪除料卡', async () => { perms = ['manage_users']; failOn = 'card_export_notes:select'; assert.equal((await card.DELETE({}, { params: { id: 'A' } })).status, 200) })
