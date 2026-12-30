@@ -61,6 +61,9 @@ export default function StocktakeDialog({ products, selected, onClose, fromOther
   }
 
   const radio = (on: boolean) => `flex cursor-pointer items-center gap-1.5 ${on ? 'text-[#2c1e12]' : 'text-[#6b4f38]'}`
+  // 分倉選項一律顯示；只選 1 個倉時反灰（以前整排隱藏，會被誤以為少了功能）
+  const canSplit = selected.length > 1
+  const splitRadio = (on: boolean) => canSplit ? radio(on) : 'flex cursor-not-allowed items-center gap-1.5 text-[#a39587]'
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2c1e12]/40 p-4" onClick={onClose}>
       <div className="flex max-h-[90vh] w-full max-w-[740px] flex-col rounded-xl bg-[#fff9f4] shadow-xl" onClick={e => e.stopPropagation()}>
@@ -83,16 +86,17 @@ export default function StocktakeDialog({ products, selected, onClose, fromOther
               匯出的是「庫存」分頁選的倉庫（{selected.length ? selected.join('、') : '全部倉庫'}），不是目前這個分頁的清單。
             </p>
           )}
-          {selected.length > 1 && (
-            <div className="mb-1.5">
-              <div className="flex flex-wrap items-center gap-4">
-                <b>你選了 {selected.length} 個倉</b>
-                <label className={radio(mode === 'merge')}><input type="radio" className="accent-[#7a5230]" checked={mode === 'merge'} onChange={() => setMode('merge')} />數量加總，做成一張表</label>
-                <label className={radio(mode === 'each')}><input type="radio" className="accent-[#7a5230]" checked={mode === 'each'} onChange={() => setMode('each')} />每個倉分開，各一個分頁</label>
-                <label className={radio(mode === 'pivot')}><input type="radio" className="accent-[#7a5230]" checked={mode === 'pivot'} onChange={() => setMode('pivot')} />每個倉分開，同一個工作表（各倉一欄）</label>
-              </div>
+          <div className="mb-1.5">
+            <div className="flex flex-wrap items-center gap-4">
+              <b>你選了 {selected.length} 個倉</b>
+              <label className={radio(mode === 'merge')}><input type="radio" className="accent-[#7a5230]" checked={mode === 'merge'} onChange={() => setMode('merge')} />數量加總，做成一張表</label>
+              <label className={splitRadio(mode === 'each')}><input type="radio" className="accent-[#7a5230]" disabled={!canSplit} checked={mode === 'each'} onChange={() => setMode('each')} />每個倉分開，各一個分頁</label>
+              <label className={splitRadio(mode === 'pivot')}><input type="radio" className="accent-[#7a5230]" disabled={!canSplit} checked={mode === 'pivot'} onChange={() => setMode('pivot')} />每個倉分開，同一個工作表（各倉一欄）</label>
             </div>
-          )}
+            {!canSplit && (
+              <p className="mt-1.5 rounded-md bg-[#fdf3e3] px-3 py-1.5 text-xs text-[#8a5a1c]">選 2 個倉以上才能分倉。請先到「庫存」分頁按「編輯倉庫」加選。</p>
+            )}
+          </div>
           <div className="mb-1.5 flex flex-wrap items-center gap-4">
             <b>數量</b>
             <label className={radio(qty === 'all')}><input type="radio" className="accent-[#7a5230]" checked={qty === 'all'} onChange={() => setQty('all')} />可使用＋不可使用（實際在架上的）</label>
