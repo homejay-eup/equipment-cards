@@ -4,6 +4,7 @@
 import { getDriveClient, getSheetsClient } from '@/lib/googleDrive'
 import { getServiceClient } from '@/lib/departments'
 import { locKey, type InvProductRow } from '@/lib/inventory'
+import { readAllRows } from '@/lib/readAllRows'
 
 export const STOCKTAKE_FOLDER_ID = process.env.GOOGLE_DRIVE_STOCKTAKE_FOLDER_ID ?? ''
 const colLetter = (i: number) => (i < 26 ? String.fromCharCode(65 + i) : String.fromCharCode(64 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26)))
@@ -19,9 +20,12 @@ export function stocktakeNames(now = new Date()) {
   return { file: `庫存明細表${y - 1911} - ${m}月 ${dd}`, tab: `${String(y).slice(2)}${mm}${dd}盤點表`, ymd: `${String(y).slice(2)}${mm}${dd}` }
 }
 
+/** 讀取失敗會丟出錯誤：不能當成「都沒有倉別」，否則讀回試算表時會用舊值蓋掉網站上改過的倉別 */
 export async function getLocations(): Promise<Map<string, { location: string; updated_at: string }>> {
-  const { data } = await getServiceClient().from('stocktake_locations').select('product_key, location, updated_at')
-  return new Map((data ?? []).map((r: { product_key: string; location: string; updated_at: string }) => [r.product_key, { location: r.location, updated_at: r.updated_at }]))
+  const db = getServiceClient()
+  const rows = await readAllRows<{ product_key: string; location: string; updated_at: string }>((from, to) => db
+    .from('stocktake_locations').select('product_key, location, updated_at').order('product_key').range(from, to))
+  return new Map(rows.map(r => [r.product_key, { location: r.location, updated_at: r.updated_at }]))
 }
 
 /**

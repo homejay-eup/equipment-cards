@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { readAllRows } from '@/lib/readAllRows'
 
 function getServiceClient() {
   return createClient(
@@ -33,24 +34,22 @@ interface UsageEventRow {
 
 // 依 email 分組彙總三張使用統計表：登入次數、總/平均停留時長（秒）、各 event_type 次數
 // 目前資料量僅 30-50 人規模，直接撈全表在程式碼層面彙總即可，不需要 SQL 層彙總
+// 三張統計表都會超過單次 1000 筆上限，要分批讀完，否則統計數字會偏少
 export async function getUsageAnalyticsSummary(): Promise<UsageAnalyticsRow[]> {
   const service = getServiceClient()
 
-  const [loginResult, sessionResult, eventResult, rosterResult] = await Promise.all([
-    service.from('login_events').select('email'),
-    service.from('usage_sessions').select('email, started_at, last_ping_at'),
-    service.from('usage_events').select('email, event_type'),
+  const [loginRows, sessionRows, eventRows, rosterResult] = await Promise.all([
+    readAllRows<LoginEventRow>((from, to) => service
+      .from('login_events').select('email').order('id').range(from, to)),
+    readAllRows<UsageSessionRow>((from, to) => service
+      .from('usage_sessions').select('email, started_at, last_ping_at').order('id').range(from, to)),
+    readAllRows<UsageEventRow>((from, to) => service
+      .from('usage_events').select('email, event_type').order('id').range(from, to)),
     service.from('allowed_emails').select('email'),
   ])
 
-  if (loginResult.error) throw loginResult.error
-  if (sessionResult.error) throw sessionResult.error
-  if (eventResult.error) throw eventResult.error
   if (rosterResult.error) throw rosterResult.error
 
-  const loginRows = (loginResult.data ?? []) as LoginEventRow[]
-  const sessionRows = (sessionResult.data ?? []) as UsageSessionRow[]
-  const eventRows = (eventResult.data ?? []) as UsageEventRow[]
   const rosterRows = (rosterResult.data ?? []) as { email: string }[]
 
   // 用小寫 email 當比對 key，避免帳號名單與統計事件表大小寫不一致造成同一人被拆成兩筆
@@ -155,11 +154,8 @@ function keyToDayNumber(key: string): number {
 export async function getUsageDailyHeatmap(): Promise<UsageHeatmapPoint[]> {
   const service = getServiceClient()
 
-  const sessionResult = await service.from('usage_sessions').select('started_at, last_ping_at')
-
-  if (sessionResult.error) throw sessionResult.error
-
-  const sessionRows = (sessionResult.data ?? []) as UsageSessionTimestampsRow[]
+  const sessionRows = await readAllRows<UsageSessionTimestampsRow>((from, to) => service
+    .from('usage_sessions').select('started_at, last_ping_at').order('id').range(from, to))
 
   if (sessionRows.length === 0) {
     return []
