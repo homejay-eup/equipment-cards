@@ -7,6 +7,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeftRight, ChevronDown, ChevronRight, ChevronsDownUp, Clock, Copy, Download, X } from 'lucide-react'
 import type { InvProduct, InvWarehouse, TransferItem } from './types'
 import { TYPE_ORDER } from './types'
+import SortTh from './SortTh'
+import { DEFAULT_TRANSFER_SORT, sortTransferItems, type TransferSort } from '@/lib/transferSort'
 
 export type TabKind = 'out' | 'in' | 'idle'
 const UNKNOWN = '接收倉未同步'
@@ -57,6 +59,8 @@ export default function TransferTab({ kind, items, loading, error, products, war
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [detail, setDetail] = useState<{ row: Row; col: string | null; focus?: string } | null>(null)   // 樞紐表用的側欄；focus＝從「找到 N 筆條碼」點進來的那顆（標色、閃一下、排第一）
+  const [dsort, setDsort] = useState<TransferSort>(DEFAULT_TRANSFER_SORT)   // 條碼明細（側欄、列表展開）的欄位排序；側欄每次打開都回到預設
+  useEffect(() => { setDsort(DEFAULT_TRANSFER_SORT) }, [detail])
   const [ex, setEx] = useState<Record<string, boolean>>({})   // 列表：哪些「倉庫＋品項」已展開條碼（key＝exKey）
   const [focusCode, setFocusCode] = useState<string | null>(null)   // 列表：搜尋命中的那顆條碼，展開後持續閃爍直到改搜尋字
 
@@ -112,8 +116,8 @@ export default function TransferTab({ kind, items, loading, error, products, war
   const detailItems = useMemo(() => {
     if (!detail) return []
     const base = detail.col ? detail.row.cells.get(detail.col) ?? [] : detail.row.all
-    return [...base].sort((a, b) => (detail.focus ? Number(b.barcode === detail.focus) - Number(a.barcode === detail.focus) : 0) || daysOf(b.at) - daysOf(a.at))
-  }, [detail])
+    return sortTransferItems(base, dsort, daysOf, detail.focus)
+  }, [detail, dsort])
 
   // 搜尋條碼（4 碼以上）：和庫存分頁一樣列出「找到 N 筆條碼」，點一筆打開它所在倉的明細並標出那顆
   const qq = q.trim().toLowerCase()
@@ -165,6 +169,17 @@ export default function TransferTab({ kind, items, loading, error, products, war
     )
   }
   const th = 'whitespace-nowrap px-2.5 py-2 text-[12px] font-medium text-[#6b4f38]'
+  // 條碼明細的欄位標題（點了排序）；withWh＝全部倉的明細多一欄倉庫
+  const detailHead = (pad: string, left: string, withWh: boolean) => (
+    <>
+      <SortTh k="barcode" label="條碼" sort={dsort} onSort={setDsort} className={`${pad} ${left}`} />
+      {withWh && <SortTh k={kind === 'in' ? 'to' : 'from'} label={kind === 'in' ? '接收倉' : '倉'} sort={dsort} onSort={setDsort} className={pad} />}
+      <SortTh k={kind === 'out' ? 'to' : kind === 'in' ? 'from' : 'op'} label={kind === 'out' ? '接收倉' : kind === 'in' ? '送出倉' : '最後動作'} sort={dsort} onSort={setDsort} className={pad} />
+      {kind !== 'idle' && <SortTh k="who" label="移交人" sort={dsort} onSort={setDsort} className={pad} />}
+      <SortTh k="at" label={kind === 'idle' ? '最後異動' : '移交日'} sort={dsort} onSort={setDsort} first={-1} className={pad} />
+      <SortTh k="days" label={kind === 'idle' ? '放了' : '等了'} sort={dsort} onSort={setDsort} first={-1} className={`${pad} text-right`} />
+    </>
+  )
   const colHead = (c: string) => (c === UNKNOWN ? <span title={UNKNOWN_HINT} className="cursor-help underline decoration-dotted">{c}</span> : c)
 
   // ---- 匯出 Excel：明細＋總覽兩張工作表，依目前的搜尋、倉庫範圍與開關 ----
@@ -409,7 +424,7 @@ export default function TransferTab({ kind, items, loading, error, products, war
                           <div className="pt-1.5 text-[11px] text-[#a08060]">{t}（{typeCount(t)}）</div>
                           {prods.filter(r => r.type === t).map(r => {
                             const k = exKey(c, r.key)
-                            const codes = [...(r.cells.get(c) ?? [])].sort((a, b) => daysOf(b.at) - daysOf(a.at))
+                            const codes = sortTransferItems(r.cells.get(c) ?? [], dsort, daysOf)
                             return (
                               <div key={r.key} className="border-t border-[#f0e8de]">
                                 <div className="flex cursor-pointer items-center gap-1.5 py-1 hover:bg-[#fdf8f2]" onClick={() => setEx(s => ({ ...s, [k]: !s[k] }))}>
@@ -424,11 +439,7 @@ export default function TransferTab({ kind, items, loading, error, products, war
                                     </div>
                                     <table className="w-full text-[12px]">
                                       <thead><tr className="text-left text-[11px] text-[#6b4f38]">
-                                        <th className="py-1 pl-1 font-medium">條碼</th>
-                                        <th className="py-1 font-medium">{kind === 'out' ? '接收倉' : kind === 'in' ? '送出倉' : '最後動作'}</th>
-                                        {kind !== 'idle' && <th className="py-1 font-medium">移交人</th>}
-                                        <th className="py-1 font-medium">{kind === 'idle' ? '最後異動' : '移交日'}</th>
-                                        <th className="py-1 text-right font-medium">{kind === 'idle' ? '放了' : '等了'}</th>
+                                        {detailHead('py-1', 'pl-1', false)}
                                       </tr></thead>
                                       <tbody>{codes.map(i => {
                                         const d = daysOf(i.at)
@@ -479,12 +490,7 @@ export default function TransferTab({ kind, items, loading, error, products, war
             <div className="flex-1 overflow-auto px-4 py-2">
               <table className="w-full text-[13px]">
                 <thead><tr className="text-left text-[11px] text-[#6b4f38]">
-                  <th className="py-1.5 pl-2 font-medium">條碼</th>
-                  {!detail.col && <th className="py-1.5 font-medium">{kind === 'in' ? '接收倉' : '倉'}</th>}
-                  <th className="py-1.5 font-medium">{kind === 'out' ? '接收倉' : kind === 'in' ? '送出倉' : '最後動作'}</th>
-                  {kind !== 'idle' && <th className="py-1.5 font-medium">移交人</th>}
-                  <th className="py-1.5 font-medium">{kind === 'idle' ? '最後異動' : '移交日'}</th>
-                  <th className="py-1.5 text-right font-medium">{kind === 'idle' ? '放了' : '等了'}</th>
+                  {detailHead('py-1.5', 'pl-2', !detail.col)}
                 </tr></thead>
                 <tbody>{detailItems.map(i => {
                   const d = daysOf(i.at)

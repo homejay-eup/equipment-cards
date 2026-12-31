@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Download, X, ChevronDown, ChevronRight, ChevronUp } from 'lucide-react'
 import type { InvItem, InvProduct } from './types'
 import { cell } from './types'
+import SortTh, { type ColSort } from './SortTh'
 import { HighlightText } from '@/components/maintenance/RuleContent'
 
 export type DrawerTarget =
@@ -13,6 +14,7 @@ export type DrawerTarget =
       /** 搜尋到的條碼不在這個倉、而在別的倉：顯示提示並可一鍵跳過去 */ elsewhere?: { barcode: string; warehouse: string } }
   | { mode: 'item'; product: InvProduct; /** 搜尋到的條碼與它所在倉：自動展開那個倉、標色閃爍 */ focus?: string; focusWh?: string; query?: string }
 
+type ItemSort = ColSort<'barcode' | 'warehouse' | 'car' | 'crm_updated' | 'op' | 'who' | 'unusable' | 'note'>
 interface Page { rows: InvItem[]; total: number }
 
 // 第一頁明細的記憶：看過的立刻顯示（背景再更新）；滑鼠移到數字上先預載；庫存刷新後清空
@@ -30,8 +32,8 @@ export function prefetchBarcodes(key: string, warehouse: string | null) {
   fetchPage(key, warehouse, 0).catch(() => {})
 }
 
-async function fetchPage(key: string, warehouse: string | null, offset: number, focus?: string): Promise<First> {
-  if (offset === 0 && !focus) {
+async function fetchPage(key: string, warehouse: string | null, offset: number, focus?: string, sort?: ItemSort | null): Promise<First> {
+  if (offset === 0 && !focus && !sort) {
     const ck = cacheKey(key, warehouse)
     const running = inflight.get(ck)
     if (running) return running
@@ -39,13 +41,14 @@ async function fetchPage(key: string, warehouse: string | null, offset: number, 
     inflight.set(ck, pr)
     return pr
   }
-  return fetchRaw(key, warehouse, offset, focus)
+  return fetchRaw(key, warehouse, offset, focus, sort)
 }
 
-async function fetchRaw(key: string, warehouse: string | null, offset: number, focus?: string) {
+async function fetchRaw(key: string, warehouse: string | null, offset: number, focus?: string, sort?: ItemSort | null) {
   const p = new URLSearchParams({ key, offset: String(offset) })
   if (warehouse) p.set('warehouse', warehouse)
   if (focus) p.set('focus', focus)
+  if (sort) { p.set('sort', sort.k); p.set('dir', sort.dir === 1 ? 'asc' : 'desc') }
   const r = await fetch(`/api/inventory/barcodes?${p}`)
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || '讀取條碼失敗')
   return r.json() as Promise<{ rows: InvItem[]; total: number; pageSize: number; focusRow: InvItem | null }>
@@ -76,14 +79,14 @@ function Status({ bad }: { bad: boolean }) {
     : <span className="inline-block whitespace-nowrap rounded bg-[#e6f0e0] px-1.5 text-[11px] text-[#3d7a3a]">可用</span>
 }
 
-function BarcodeTable({ rows, showWh, focus, query = '', flash = false }: { rows: InvItem[]; showWh: boolean; focus?: string; query?: string; flash?: boolean }) {
+function BarcodeTable({ rows, showWh, sort, onSort, focus, query = '', flash = false }: { rows: InvItem[]; showWh: boolean; sort: ItemSort | null; onSort: (s: ItemSort) => void; focus?: string; query?: string; flash?: boolean }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-[#e8ddd0] bg-white">
       <table className="w-full text-[13px]">
         <thead>
           <tr className="bg-[#faf6f0] text-left text-[11px] text-[#6b4f38]">
-            {['條碼', ...(showWh ? ['倉庫'] : []), '車代', '更新', '操作', '更新人', '狀態', '備註'].map(h => (
-              <th key={h} className="whitespace-nowrap px-2.5 py-2 font-medium">{h}</th>
+            {([['barcode', '條碼'], ...(showWh ? [['warehouse', '倉庫']] : []), ['car', '車代'], ['crm_updated', '更新'], ['op', '操作'], ['who', '更新人'], ['unusable', '狀態'], ['note', '備註']] as [ItemSort['k'], string][]).map(([k, label]) => (
+              <SortTh key={k} k={k} label={label} sort={sort} onSort={onSort} first={k === 'crm_updated' ? -1 : 1} className="px-2.5 py-2" />
             ))}
           </tr>
         </thead>
@@ -119,22 +122,28 @@ function BarcodeList({ product, warehouse, showWh, focus, onFocusRow, query, fla
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(true)
   const [fr, setFr] = useState<InvItem | null>(null)   // 搜尋到的那顆條碼：固定排在清單第一列
+  const [sort, setSort] = useState<ItemSort | null>(null)   // null＝預設（可用的在前，再依條碼）。明細分頁載入，所以由伺服器排整批，不是只排已載入的
+  const seq = useRef(0)   // 連點排序時只採用最後一次的結果
   const load = useCallback(async (offset: number) => {
-    const cached = offset === 0 && !focus ? firstCache.get(cacheKey(product.key, warehouse)) : undefined
+    const my = ++seq.current
+    setErr('')
+    const cached = offset === 0 && !focus && !sort ? firstCache.get(cacheKey(product.key, warehouse)) : undefined
     if (cached) { setPage({ rows: cached.d.rows, total: cached.d.total }); onFocusRow?.(null) }   // 先秀舊的，背景再更新
     setBusy(!cached)
     try {
-      const d = await fetchPage(product.key, warehouse, offset, offset === 0 ? focus : undefined)
+      const d = await fetchPage(product.key, warehouse, offset, offset === 0 ? focus : undefined, sort)
+      if (my !== seq.current) return
       setPage(p => ({ rows: offset === 0 ? d.rows : [...p.rows, ...d.rows], total: d.total }))
       if (offset === 0) { onFocusRow?.(d.focusRow); setFr(d.focusRow) }
-    } catch (e) { setErr((e as Error).message) }
+    } catch (e) { if (my !== seq.current) return; setErr((e as Error).message) }
     setBusy(false)
-  }, [product.key, warehouse, focus, onFocusRow])
+  }, [product.key, warehouse, focus, onFocusRow, sort])
   useEffect(() => { load(0) }, [load])
-  if (err) return <p className="py-4 text-sm text-[#b5451b]">{err}</p>
+  if (err && !page.rows.length) return <p className="py-4 text-sm text-[#b5451b]">{err}</p>
   return (
     <div>
-      {page.rows.length > 0 && <BarcodeTable rows={focus && fr ? [fr, ...page.rows.filter(r => r.barcode !== focus)] : page.rows} showWh={showWh} focus={focus} query={query} flash={flash} />}
+      {err && <p className="pb-2 text-sm text-[#b5451b]">{err}，請再點一次</p>}
+      {page.rows.length > 0 && <div className={busy ? 'opacity-60' : ''}><BarcodeTable sort={sort} onSort={setSort} rows={focus && fr ? [fr, ...page.rows.filter(r => r.barcode !== focus)] : page.rows} showWh={showWh} focus={focus} query={query} flash={flash} /></div>}
       <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[#a08060]">
         {busy ? '讀取中…' : `顯示 ${page.rows.length.toLocaleString()} / ${page.total.toLocaleString()} 筆`}
         {!busy && page.rows.length < page.total && (

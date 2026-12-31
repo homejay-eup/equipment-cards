@@ -1,4 +1,4 @@
-// GET /api/inventory/barcodes?key=<產品key>&warehouse=<倉，可省略＝全部有權限的倉>&offset=0&focus=<條碼>
+// GET /api/inventory/barcodes?key=<產品key>&warehouse=<倉，可省略＝全部有權限的倉>&offset=0&focus=<條碼>&sort=<欄位>&dir=asc|desc
 //   條碼明細（需 view_inventory_barcodes）。一次 200 筆；focus＝搜尋到的那顆條碼，另外回傳它的完整資料（畫面上方卡片用）。
 // GET /api/inventory/barcodes?q=<部分條碼>   主搜尋：料號品名找不到時改找條碼（最多 30 筆）
 import { NextRequest, NextResponse } from 'next/server'
@@ -9,6 +9,8 @@ import { TRANSIT_OPS, TRANSIT_OPS_MAYBE } from '@/lib/inventoryTransfers'
 export const dynamic = 'force-dynamic'
 const COLS = 'barcode, warehouse, region, category, name, product_id, car, crm_updated, op, who, unusable, note'
 const PAGE = 200
+const SORTABLE = ['barcode', 'warehouse', 'car', 'crm_updated', 'op', 'who', 'unusable', 'note']
+const OFTEN_BLANK = ['car', 'note']   // 大多是空白的欄位：由小到大排時空白要放最後
 
 /** 產品 key → 篩選欄位：料號，或「name:類型|名稱」（沒對到料號的品項） */
 function keyFilter(key: string): Record<string, string> {
@@ -57,13 +59,39 @@ export async function GET(req: NextRequest) {
     maybeHit = maybeHit.concat((d ?? []).map(x => x.barcode as string))
   }
 
-  let query = db.from('inventory_current_items').select(COLS, { count: 'exact' }).match(kf)
-    .or(`op.is.null,op.not.in.(${TRANSIT_OPS.map(quote).join(',')})`)
-  if (maybeHit.length) query = query.not('barcode', 'in', `(${maybeHit.map(quote).join(',')})`)
-  if (wh) query = query.eq('warehouse', wh)
-  else if (allowed) query = query.in('warehouse', allowed)
-  const { data, count, error } = await query.order('warehouse').order('unusable').order('barcode').range(offset, offset + PAGE - 1)
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  const base = (head = false) => {
+    let query = db.from('inventory_current_items').select(COLS, { count: 'exact', head }).match(kf)
+      .or(`op.is.null,op.not.in.(${TRANSIT_OPS.map(quote).join(',')})`)
+    if (maybeHit.length) query = query.not('barcode', 'in', `(${maybeHit.map(quote).join(',')})`)
+    if (wh) query = query.eq('warehouse', wh)
+    else if (allowed) query = query.in('warehouse', allowed)
+    return query
+  }
+  const sort = SORTABLE.find(c => c === sp.get('sort'))
+  const asc = sp.get('dir') !== 'desc'
+  let data: unknown[] = [], count = 0
+  if (sort && asc && OFTEN_BLANK.includes(sort)) {
+    // 有填的排前面、空白的接在後面，兩段接起來分頁
+    const blank = `${sort}.is.null,${sort}.eq.`
+    const [f, b] = await Promise.all([base(true).neq(sort, ''), base(true).or(blank)])
+    const cErr = f.error ?? b.error
+    if (cErr) return NextResponse.json({ error: cErr.message }, { status: 500 })
+    const filled = f.count ?? 0, end = offset + PAGE
+    count = filled + (b.count ?? 0)
+    const parts = await Promise.all([
+      offset < filled ? base().neq(sort, '').order(sort).order('warehouse').order('barcode').range(offset, Math.min(end, filled) - 1) : null,
+      end > filled && offset < count ? base().or(blank).order('warehouse').order('barcode').range(Math.max(0, offset - filled), end - filled - 1) : null,
+    ])
+    for (const r of parts) {
+      if (r?.error) return NextResponse.json({ error: r.error.message }, { status: 500 })
+      data = data.concat(r?.data ?? [])
+    }
+  } else {
+    const query = sort ? base().order(sort, { ascending: asc }).order('warehouse').order('barcode') : base().order('warehouse').order('unusable').order('barcode')
+    const r = await query.range(offset, offset + PAGE - 1)
+    if (r.error) return NextResponse.json({ error: r.error.message }, { status: 500 })
+    data = r.data ?? []; count = r.count ?? 0
+  }
 
   let focusRow = null
   const focus = sp.get('focus')
@@ -71,5 +99,5 @@ export async function GET(req: NextRequest) {
     const { data: f } = await db.from('inventory_current_items').select(COLS).match({ ...kf, barcode: focus }).limit(1)
     if (f?.[0] && canSee(access, f[0].warehouse)) focusRow = f[0]
   }
-  return NextResponse.json({ rows: data ?? [], total: count ?? 0, offset, pageSize: PAGE, focusRow })
+  return NextResponse.json({ rows: data, total: count, offset, pageSize: PAGE, focusRow })
 }
